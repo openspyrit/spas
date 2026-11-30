@@ -231,195 +231,130 @@ had_reco_all = live_hadamard_reco(new_raw, acquisition_params)
 spatial_acqui = spatial_reco(acquisition_params, all_path)
 #%% Plot Spatial and had reconstruction
 plot_acqui(had_reco_all, spatial_acqui, acquisition_params, all_path)#, med_filt = True)
-#%% reco avec la matrix de Had experimentale, mon propre code
-from spyrit.misc.walsh_hadamard import walsh_matrix
-import matplotlib.pyplot as plt
-import torch
+#%% Reconstruction with the experimental matrix H_exp (main_SPIM1D_light-sheet_calib.py) of the laser(s) used
+# H_exp[i, x] = I(x) * h_i(x) : pattern i of the DMD times the illumination profile I(x) of the light sheet (gaussian),
+# measured with the uniform fluorescent cuvette. The pseudo-inverse of H_exp gives the object f(x) with the
+# illumination corrected ; the pseudo-inverse of H_exp / I gives I(x) * f(x) (not corrected), for comparison.
+# Row 0 of H_exp (Walsh pattern 0 = all the mirrors ON) is I(x).
+# The Walsh_sparse patterns of Np are the first Np patterns of a larger Np (16x128 = the first 128 of 16x512) : the H_exp
+# of the smallest Np >= Np of the acquisition is used, cut to its first Np / 2 rows (pairs positive / negative). Thickness different from the
+# one of H_exp : warning only, the profile along x does not depend on it.
+H_exp_key      = None    # None : the lasers ON during the acquisition (combi_params), or a key of the file : '473nm', ...
+iLc_reco       = 0       # index of the central wavelength Lc to reconstruct
+lambda_central = None    # (nm) center of the spectral band summed for the reconstruction, None : Lc[iLc_reco]
+c_step         = 10      # half width of the spectral band (spectral channels)
+crop_level     = 0.3     # columns of H_exp kept where I(x) > crop_level * max(I) : outside the patterns (stray light) only adds noise
+bin_x          = None    # binning of the columns of H_exp, None : the smallest one giving fewer pixels than patterns (well-posed pseudo-inverse)
+rcond          = 1e-3    # pseudo-inverse : singular values < rcond * the largest one are ignored (regularization)
+med_filt       = True    # median filter 3x3 on each image of the spectral camera before the reconstruction
+save_fig       = True
 
-def binArray(data, axis, binstep, binsize, func=np.nanmean):
-    """
-    Binning on an array
-    
-    Parameters
-    ----------
-    data : TYPE
-        data is your array.
-    axis : TYPE
-        axis is the axis you want to been.
-    binstep : TYPE
-        binstep is the number of points between each bin (allow overlapping bins).
-    binsize : TYPE
-        binsize is the size of each bin.
-    func : TYPE, optional
-        func is the function you want to apply to the bin (np.max for maxpooling, np.mean for an average ...). The default is np.nanmean.
+import re
+from scipy import signal
+from scipy.ndimage import uniform_filter1d
 
-    Returns
-    -------
-    data : TYPE
-        The binning array.
+# --- H_exp file : same scan mode, Np >= Np of the acquisition, same thickness if measured (otherwise 16, warning)
+H_exp_folder = 'C:/openspyrit/spas/scripts/H_exp'
+scan_mode_acq, thick_acq, Np_acq = re.match(r'^(.*)_(\d+)x(\d+)$', acquisition_params.pattern_prefix).groups()
+thick_acq, Np_acq = int(thick_acq), int(Np_acq)
+candidates = []   # (thickness, Np, file)
+for name in os.listdir(H_exp_folder):
+    found = re.match(r'^H_exp_(.*)_(\d+)x(\d+)\.npz$', name)
+    if found and found.group(1) == scan_mode_acq and int(found.group(3)) >= Np_acq:
+        candidates.append((int(found.group(2)), int(found.group(3)), name))
+if not candidates:
+    raise FileNotFoundError('no H_exp ' + scan_mode_acq + ' with Np >= ' + str(Np_acq) + ' in ' + H_exp_folder +
+                            ' (available : ' + ', '.join(os.listdir(H_exp_folder)) + ') : run main_SPIM1D_light-sheet_calib.py')
+same_thick = [c for c in candidates if c[0] == thick_acq]
+if same_thick:
+    thick_H, Np_H, name = min(same_thick, key = lambda c: c[1])
+else:
+    thick_H, Np_H, name = min(candidates, key = lambda c: (c[0] != 16, abs(c[0] - thick_acq), c[1]))
+    print('Warning, no H_exp measured with a thickness of ' + str(thick_acq) + ' : H_exp of thickness ' + str(thick_H) + ' used')
+H_exp_file = H_exp_folder + '/' + name
+H_exp_all = dict(np.load(H_exp_file))
 
-    """
-    data = np.array(data)
-    dims = np.array(data.shape)
-    argdims = np.arange(data.ndim)
-    argdims[0], argdims[axis]= argdims[axis], argdims[0]
-    data = data.transpose(argdims)
-    data = [func(np.take(data,np.arange(int(i*binstep),int(i*binstep+binsize)),0),0) for i in np.arange(dims[axis]//binstep)]
-    data = np.array(data).transpose(argdims)
-    return data
+# --- H_exp of the laser(s)
+if H_exp_key is None:
+    lasers_on = sorted(int(laser['wavelength_nm']) for laser in combi_params.lasers if laser['state'] == 'ON')
+    if not lasers_on:
+        raise ValueError('no laser ON in combi_params : set H_exp_key (keys : ' + ', '.join(sorted(H_exp_all)) + ')')
+    H_exp_key = '-'.join(str(w) for w in lasers_on) + 'nm'
+if H_exp_key in H_exp_all:
+    H_exp = H_exp_all[H_exp_key].astype(float)
+else:   # several lasers ON together and not measured together : mean of the H_exp measured laser by laser
+    keys = [k + 'nm' for k in H_exp_key[:-2].split('-')]
+    missing = [k for k in keys if k not in H_exp_all]
+    if missing:
+        raise KeyError('H_exp ' + ', '.join(missing) + ' not measured in ' + name +
+                       ' (keys : ' + ', '.join(sorted(H_exp_all)) + ')')
+    H_exp = np.mean([H_exp_all[k] for k in keys], axis = 0)
 
-# Load Hadamard matrices
-# (https://github.com/openspyrit/spyrit-examples/blob/master/2025_hLSFM/main_v3_recon_net_EGFP-DsRed_14_all_slices.ipynb)
-# H_exp = np.load(Path(data_folder + mat_folder) / f'motifs_Hadamard_{M}_{N}.npy')
-# H_exp /= H_exp[0,16:500].mean()
+# --- first Np / 2 rows : the patterns of the acquisition
+M = raw_data.shape[2] // 2   # number of pairs positive / negative of the acquisition
+if raw_data.shape[2] != Np_acq:
+    print('Warning, ' + str(raw_data.shape[2]) + ' images acquired for ' + str(Np_acq) + ' patterns (' + acquisition_params.pattern_prefix + ')')
+if M > H_exp.shape[0]:
+    raise ValueError('acquisition with ' + str(M) + ' pairs of patterns, H_exp with ' + str(H_exp.shape[0]) + ' only')
+H_exp = H_exp[:M]
+print('H_exp ' + H_exp_key + ' from ' + name + ' : first ' + str(M) + ' rows of ' + str(H_exp_all[next(iter(H_exp_all))].shape[0]) +
+      ' -> ' + str(H_exp.shape))
 
+# --- illumination profile and crop of the columns without light
+illum = uniform_filter1d(H_exp[0], 5)   # pattern 0 : all the mirrors ON -> I(x), smoothed
+keep = np.flatnonzero(illum > crop_level * illum.max())
+x1, x2 = keep[0], keep[-1] + 1
+if bin_x is None:
+    bin_x = int(np.ceil((x2 - x1) / M))
+x2 = x1 + (x2 - x1) // bin_x * bin_x   # multiple of bin_x
+H_crop = H_exp[:, x1:x2].reshape(M, -1, bin_x).mean(axis = 2)
+illum_crop = np.clip(illum[x1:x2].reshape(-1, bin_x).mean(axis = 1), crop_level * illum.max(), None)
+print('columns kept : ' + str(x1) + ' - ' + str(x2 - 1) + ' of ' + str(H_exp.shape[1]) + ', binned by ' + str(bin_x) +
+      ' : ' + str(H_crop.shape[1]) + ' pixels for ' + str(M) + ' patterns')
+if H_crop.shape[1] > M:
+    print('Warning, more pixels than patterns : the pseudo-inverse is not unique, increase bin_x')
 
-all_path_bu = all_path
-# all_path_bu.raw_data_path = '../../data/2026-07-21_calib_light_sheet/obj_fluo-cuve3_source_laser-473nm_Lc_620.0nm_Gr_1_Walsh_sparse_im_4x128_ti_750ms_zoom_x1/raw_data'
-# acquisition_params_bu = acquisition_params
-# acquisition_params_bu.Nz = 7.5000029
-# acquisition_params_bu.Lc[0] = (620.0, 1)
-# acquisition_params_bu.NAverages = 1
+H_pinv       = np.linalg.pinv(H_crop, rcond = rcond)                    # (Nx, M) : illumination corrected
+H_pinv_nocor = np.linalg.pinv(H_crop / illum_crop, rcond = rcond)       # (Nx, M) : I(x) * f(x)
 
-all_path_bu.raw_data_path = '../../data/2026-10-05_calib_light_sheet/obj_fluo-cuve_source_laser-473nm_Lc_620.0nm_Gr_1_Walsh_sparse_im_16x128_ti_250ms_zoom_x1/raw_data'
-acquisition_params_bu = acquisition_params
-acquisition_params_bu.Nz = 7.5000029
-acquisition_params_bu.Lc[0] = (620.0, 1)
-acquisition_params_bu.NAverages = 1
-# spatial_acqui = spatial_reco(acquisition_params_bu, all_path_bu)
-
-spatial_acqui_arr = np.load(all_path_bu.raw_data_path + '/spatial_Ny_7.5000029mm_Gr_1_Lc_620.0nm_NA_0.npz')
-spatial_acqui = spatial_acqui_arr['arr_0']
-
-rogne1 = 728 #620
-rogne2 = 1488 #1320
-
-# prof = np.empty((spatial_acqui.shape[1], spatial_acqui.shape[2]))    
-prof = np.empty((rogne2 - rogne1, spatial_acqui.shape[2]))  
-
-for i in range(spatial_acqui.shape[2]):
-    prof[:, i] = np.squeeze(np.mean(spatial_acqui[rogne1:rogne2, 1024-10:1024+10, i], axis = 1))
-    if 1 == 2:#i >= 2 and i <= 6:
-        plt.figure()
-        plt.plot(prof[:, i])
-        plt.title('i = ' + str(i))
-
-prof2 = np.rot90(prof, 1)
-prof3 = np.flip(prof2, axis = 0)
-prof4 = binArray(prof3, 1, 2.734, 2.734)
-pos = prof4[0::2, :]
-neg = prof4[1::2, :]
-
-H_exp = pos - neg
-
-# H_exp_path = '../../data/2026-07-21_calib_light_sheet/obj_fluo-cuve3_source_laser-473nm_Lc_620.0nm_Gr_1_Walsh_sparse_im_4x256_ti_750ms_zoom_x1/H_exp.npy'
-# H_exp = np.load(H_exp_path)
-
-
-# plt.figure()
-# plt.imshow(H_exp)
-# plt.title('H_exp')
-
-H_exp_rogn = H_exp[:, rogne1:rogne2]
-# H_exp_bin = binArray(H_exp_rogn, axis = 1, binstep = 4, binsize = 4)
-H_exp_bin = H_exp
-
-# plt.figure()
-# plt.imshow(H_exp_bin)
-# plt.title('H_exp_bin')
-
-iLc_reco = 0   # index of the central wavelength Lc to reconstruct
-# Load positve data
-prep_pos = np.array(raw_data[:, :, 0::2, 0, iLc_reco, 0], dtype = np.int64)
-# Load negative data
-prep_neg =  np.array(raw_data[:, :, 1::2, 0, iLc_reco, 0], dtype = np.int64)
-
-
-
-# spectral dimension comes first
-# prep_pos = np.moveaxis(prep_pos, -1, 0)
-# prep_neg = np.moveaxis(prep_neg, -1, 0)
-prep_pos = np.swapaxes(prep_pos, 0, 1)
-prep_neg = np.swapaxes(prep_neg, 0, 1)
-
-prep_pos
-
-# plt.figure()
-# plt.imshow(prep_pos[:,:,0])
-# plt.title('prep_pos')
-# plt.colorbar()
-
-# plt.figure()
-# plt.imshow(prep_neg[:,:,0])
-# plt.title('prep_neg')
-# plt.colorbar()
-
-# param #2
-y = prep_pos - prep_neg 
-
-# plt.figure()
-# plt.imshow(y[:,:,0])
-# plt.title('y')
-# plt.colorbar()
-
-
-y = torch.from_numpy(y)
-
-
-
-device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-
-y = y.to(device)
-M = H_exp_bin.shape[0]
-N = H_exp_bin.shape[1]
-y = y.reshape(-1,1,N,M)
-
-# plt.figure()
-# plt.imshow(y[:,0,:,0])
-# plt.title('y')
-# plt.colorbar()
-
-from spyrit.core.meas  import Linear
-from spyrit.core.recon import PinvNet
-from spyrit.misc.disp import add_colorbar, noaxis
-
-linop = Linear(torch.from_numpy(H_exp_bin), meas_shape = (1,256), device=device) 
-recon = PinvNet(linop, store_H_pinv=True, device=device)
-#%% plot the reco by H_exp
-save_fig = True
-# init output
-rec = np.zeros((N, N))
-recs = []
-lambdas = []
+# --- measurements : positive - negative, (slit, lambda, M)
+raw = raw_data[:, :, :, 0, iLc_reco, 0].astype(float)
+if med_filt:
+    raw = np.stack([signal.medfilt2d(raw[:, :, i], kernel_size = 3) for i in range(raw.shape[2])], axis = 2)
+y = raw[:, :, 0::2] - raw[:, :, 1::2]
 
 lambda_all = acquisition_params.wavelengths_Lc(iLc_reco)   # wavelength vector of Lc[iLc_reco]
-# lambda_central_list = [560, 580, 600, 620, 640]
-lambda_central_list = [acquisition_params.Lc[iLc_reco][0]]
-c_step = 10
+if lambda_central is None:
+    lambda_central = acquisition_params.Lc[iLc_reco][0]
+c_central = int(np.argmin(np.abs(lambda_all - lambda_central)))
+c1, c2 = max(c_central - c_step, 0), min(c_central + c_step, y.shape[1])
+print('spectral band : channels ' + str(c1) + ' - ' + str(c2 - 1) + ' (' + str(round(lambda_all[c1], 1)) + ' - ' +
+      str(round(lambda_all[c2 - 1], 1)) + ' nm)')
+m = y[:, c1:c2, :].sum(axis = 1)   # (slit, M)
 
-for lambda_central in lambda_central_list:
-    with torch.no_grad():
-        c_central = np.argmin((lambda_all-lambda_central)**2) # Central channel
-        m = y[c_central-c_step:c_central+c_step].sum(0, keepdim=True).to(device, torch.float32)
-        print(f'reconstructing spectral bin from channels: {c_central-c_step}--{c_central+c_step}')
-        rec_gpu = recon.reconstruct_pinv(m)
-        rec = rec_gpu.cpu().detach().numpy().squeeze()
-        rec = np.moveaxis(rec, 0, -1) # spectral channel is now the last axis
-        # rec = np.flip(rec,0)
-        rec = np.fliplr(rec)
-        rec = np.rot90(rec,1)
-        
-        # Plot 
-        fig, axs = plt.subplots(1, 1, figsize=(5,5))
-        im = axs.imshow(rec) 
-        axs.set_title(f'{lambda_central} nm') 
-        add_colorbar(im, 'bottom') 
-        noaxis(axs)
-        if save_fig:
-            plt.savefig(all_path.overview_path + '/spectral_GRAY_IMAGE_had_reco_by_H_exp_' + str(lambda_central) + 'nm.png', dpi=300, bbox_inches='tight')
-                
-    recs.append(rec)
-    lambdas.append(lambda_central)
+def orient(rec):   # (slit, x) -> same orientation as the previous reconstructions
+    return np.rot90(np.fliplr(rec.T), 1)
+
+rec       = orient(m @ H_pinv.T)         # f(x), illumination corrected
+rec_nocor = orient(m @ H_pinv_nocor.T)   # I(x) * f(x)
+
+# --- figures
+fig, axs = plt.subplots(1, 3, figsize = (15, 5))
+axs[0].plot(np.arange(H_exp.shape[1]), H_exp[0], label = 'H_exp[0]')
+axs[0].plot(np.arange(H_exp.shape[1]), illum, label = 'I(x) smoothed')
+axs[0].axvspan(x1, x2 - 1, color = 'g', alpha = 0.1, label = 'columns kept')
+axs[0].set_title('illumination profile (' + H_exp_key + ')')
+axs[0].set_xlabel('x (column of H_exp)')
+axs[0].legend()
+for ax, img, title in [(axs[1], rec_nocor, 'not corrected : I(x) f(x)'), (axs[2], rec, 'corrected : f(x)')]:
+    im = ax.imshow(img)
+    ax.set_title(title + ', ' + str(round(lambda_central)) + ' nm')
+    plt.colorbar(im, ax = ax, orientation = 'horizontal')
+    ax.axis('off')
+plt.tight_layout()
+if save_fig:
+    plt.savefig(all_path.overview_path + '/spectral_GRAY_IMAGE_reco_by_H_exp_' + H_exp_key + '_' + str(round(lambda_central)) + 'nm.png',
+                dpi = 300, bbox_inches = 'tight')
 #%%
 import collections
 collections.Callable = collections.abc.Callable
