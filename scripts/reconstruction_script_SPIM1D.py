@@ -12,7 +12,7 @@ import numpy as np
 
 
 #%% read raw_data
-data_folder_name = '2026-07-06_calib_light_sheet'
+data_folder_name = '2026-11-27_spectral_calib_CL_75mm'
 data_name = 'obj_ball-fluo-cuve_source_laser-473nm_Lc_600.0nm_Gr_1_Walsh_sparse_im_4x256_ti_500ms_zoom_x1'
 
 foldername = '../../data/' + data_folder_name + '/' + data_name + '/'

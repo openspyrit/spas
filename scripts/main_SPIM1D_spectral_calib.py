@@ -99,7 +99,7 @@ grating_nbr       = 1          # 300 gr/mm
 slit_width        = 350        # (µm) width of the input slit, as set on the spectrograph (manual) : one calibration per slit width
 setup_version     = 'setup_v1.0'
 collection_access = 'public'   #'private'#
-data_folder_name  = '2026-11-23_spectral_calib_CL_75mm'
+data_folder_name  = '2026-11-30_spectral_calib_CL_75mm'
 pattern           = dict(pattern_to_display = 'gray_0', pattern_dim = '1D', scan_mode = 'Walsh_sparse',
                          Np = 128, pattern_thickness = 16)   # pattern of the DMD : trigger of the cameras (and light sheet with the laser)
 #%% setup the Spectrograph
@@ -280,8 +280,12 @@ cam_spec_params = cam_spec.setup(expos_time = 0.05, binningX = 1, binningY = 8, 
 shifts = sc.compare_slit_calibs(grating_nbr, save_path = '../../data/' + data_folder_name)
 #%% ======================= PART B (check) : laser line, light sheet of the SPIM =======================
 #%% B1 Lasers. Fluorescent cuvette in place, notch filters removed (or laser not blocked by them)
-lasers     = {473: {'power_mW': 1, 'linewidth_nm': 0},    # {wavelength (nm): power (mW), width of the laser line (nm, datasheet, 0 if << resolution)}
-              594: {'power_mW': 1, 'linewidth_nm': 0}}
+lasers     = {405: {'power_mW': 20, 'linewidth_nm': 0},
+              473: {'power_mW': 3, 'linewidth_nm': 0},    # {wavelength (nm): power (mW), width of the laser line (nm, datasheet, 0 if << resolution)}
+              515: {'power_mW': 3, 'linewidth_nm': 0},
+              561: {'power_mW': 1, 'linewidth_nm': 0},
+              594: {'power_mW': 5.5, 'linewidth_nm': 0},
+              638: {'power_mW': 10, 'linewidth_nm': 0}}
 Lc_offsets = np.arange(-40, 41, 10)   # (nm) Lc = laser - offset : the line moves along the sensor (~ +/- 43 nm on the sensor)
 combi.print_lasers()
 combi.all_off()

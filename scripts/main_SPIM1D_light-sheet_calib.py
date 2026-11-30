@@ -56,7 +56,7 @@ obj_stage.go_to_last_position(verbose = True)   # collection objective back to i
 combi.set_power(473, 20, unit = 'mW')   # laser (nm), power
 combi.laser_on(473)
 #%% setup Spatial Camera
-cam_spat_params = cam_spat.setup(expos_time  = 0.4,  # (s)
+cam_spat_params = cam_spat.setup(expos_time  = 0.00002,  # (s)
                                  gain        = 1,        # 1 or 2                              
                                  width       = 2048,     # max = 2048
                                  height      = 2048,     # max = 2048
@@ -112,12 +112,12 @@ combi_params = combi.get_params(verbose = True)
 position = stage.read_position(verbose = True)
 #%% setup the Spectrograph
 spectrograph_params = spectrograph.setup(grating_nbr =   1, print_select   = True,   # Arg:  1 
-                                         position    = 578, print_position = True,   # the central wavelength of the grating
+                                         position    = 638, print_position = True,   # the central wavelength of the grating
                                          slit_width  = 350,                          # (µm) width of the manual input slit as set on the spectrograph : wavelength calibration of this width
                                          input_port  = None,                         # 'direct' or 'side', None : not changed
                                          output_port = None, print_ports  = True)    # 'direct' or 'side', None : not changed
 #%% setup Spectral Camera
-cam_spec_params = cam_spec.setup(expos_time  = 0.0003,        # (s)
+cam_spec_params = cam_spec.setup(expos_time  = 0.001,        # (s)
                                  gain        = 1,        # 1 or 2                              
                                  width       = 2048,     # max = 2048
                                  height      = 2048,     # max = 2048
@@ -155,7 +155,7 @@ combi_params = combi.get_params(verbose = True)
 #%% setup acquisition
 setup_version            = 'setup_v1.0'
 collection_access        = 'public' #'private'#
-Np                       = 256      # Number of pixels in one dimension of the image (image: NpxNp)
+Np                       = 512      # Number of pixels in one dimension of the image (image: NpxNp)
 Nz                       = np.array([position[1]])# to move the stage to acquire the third spatial dimension
 pattern_thickness        = 16
 ti                       = cam_spat_params.exposure_time_μs / 1000 # Integration time of the spectral camera
@@ -170,9 +170,9 @@ yh_offset                = 0        # Default = 0
 pattern_compression      = 1
 pattern_dim              = '1D'
 scan_mode                = 'Walsh_sparse'  #'Walsh_inv' #'Raster_inv' #'Raster' #
-source                   = 'laser-405nm'#white_LED'#'No source'#'White_Zeiss_lamp'#'Thorlabs_White_halogen_lamp'#'HG-1_Oceanoptics'#No-light'#'Bioblock'#'Laser_405nm_1.2W_A_0.14'#'''#' + white LED might'#
+source                   = 'laser-594nm'#white_LED'#'No source'#'White_Zeiss_lamp'#'Thorlabs_White_halogen_lamp'#'HG-1_Oceanoptics'#No-light'#'Bioblock'#'Laser_405nm_1.2W_A_0.14'#'''#' + white LED might'#
 object_name              = 'fluo-cuve'#'fluo_µsphere-gel-bin10' #
-data_folder_name         = '2026-11-26_calib_light_sheet'#'Patient-69_exvivo_LGG_BU'
+data_folder_name         = '2026-11-27_calib_light_sheet'#'Patient-69_exvivo_LGG_BU'
 data_name                = 'obj_' + object_name + '_source_' + source + '_Lc_' + str(Lc[0][0]) + 'nm_Gr_' + str(Lc[0][1]) + '_' + scan_mode + '_im_'+str(pattern_thickness)+'x'+str(Np)+'_ti_'+str(round(ti))+'ms_zoom_x'+str(zoom)
 
 all_path = func_path(data_folder_name, data_name, ask_overwrite = False)
@@ -186,7 +186,7 @@ if all_path.aborted == False:
     experiment_name      = data_name
     light_source         = source,
     object               = object_name
-    filter               = 'Notch filters at 473 and 594 nm' #+ OD=0.3',''No filter',#'linear colored filter',#'Orange filter (600nm)',#'Dichroic_420nm',#'HighPass_500nm + LowPass_750nm + Dichroic_560nm',#'BandPass filter 560nm Dl=10nm',#'None', # + , #'Nothing',#'Diffuser + HighPass_500nm + LowPass_750nm',##'Microsope objective x40',#'' linear colored filter + OD#0',#'Nothing',#
+    filter               = 'No filter'#'Notch filters at 473 and 594 nm' #+ OD=0.3',''No filter',#'linear colored filter',#'Orange filter (600nm)',#'Dichroic_420nm',#'HighPass_500nm + LowPass_750nm + Dichroic_560nm',#'BandPass filter 560nm Dl=10nm',#'None', # + , #'Nothing',#'Diffuser + HighPass_500nm + LowPass_750nm',##'Microsope objective x40',#'' linear colored filter + OD#0',#'Nothing',#
     description          = 'Calibration of the light sheet. Optical setup => DMD <-- 100mm --> Lens(f=100) <-- 100mm --> objx4 <-- 30mm --> sample' 
     
     acquisition_params = AcquisitionParameters(pattern_compression = pattern_compression, pattern_dimension_x = pattern_thickness, pattern_dimension_y = Np, 
@@ -202,7 +202,7 @@ if all_path.aborted == False:
                         
     try: 
         change_patterns(DMD = DMD, acquisition_params = acquisition_params, zoom = zoom, xw_offset = xw_offset, yh_offset = yh_offset, 
-                        force_change = True) 
+                        force_change = False) 
     except: 
         print('pass by exception')
         pass
@@ -260,7 +260,7 @@ print('H_exp measured with : ' + H_exp_key)
 
 if plot_graph:
     for i in range(spatial_acqui.shape[2]):
-        if i < 2 or i == 33 or i == 63 or i == 127 or i == 255:
+        if i < 2 or i == 33 or i == 63 or i == 127 or i == 255 or i == 511:
             plt.figure()
             plt.imshow(spatial_acqui[:, :, i])
             plt.title('pattern n°' + str(i))  
@@ -278,7 +278,7 @@ for i in range(spatial_acqui.shape[2]):
     prof[:, i] = np.mean(spatial_acqui[slide_pos-int(thickness/2):slide_pos+int(thickness/2), rogne1: rogne2, i], axis=0)
     # prof[:, i] = spatial_acqui[1024, rogne1: rogne2, i]
     if plot_graph:
-        if i < 2 or i == 33 or i == 63 or i == 127 or i == 255:
+        if i < 2 or i == 33 or i == 63 or i == 127 or i == 255 or i == 511:
             plt.figure()
             plt.plot(prof[:,i])
             plt.title('pattern n°' + str(i)) 
@@ -362,7 +362,7 @@ if save_H_exp:
     H_exp_all = dict(np.load(H_exp_all_file)) if os.path.isfile(H_exp_all_file) else {}
     write_H_exp = True
     if H_exp_key in H_exp_all:
-        answer = input('H_exp ' + H_exp_key + ' already measured in ' + H_exp_all_file + ', overwrite it ? (y/n) : ')
+        answer = input('H_exp ' + H_exp_key + ' already measured in ' + os.path.basename(H_exp_all_file) + ', overwrite it ? (y/n) : ')
         write_H_exp = answer.strip().lower() in ('y', 'yes', 'o', 'oui')
     if write_H_exp:
         H_exp_all[H_exp_key] = pos - neg
