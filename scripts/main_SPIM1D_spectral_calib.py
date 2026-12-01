@@ -99,7 +99,7 @@ grating_nbr       = 1          # 300 gr/mm
 slit_width        = 350        # (µm) width of the input slit, as set on the spectrograph (manual) : one calibration per slit width
 setup_version     = 'setup_v1.0'
 collection_access = 'public'   #'private'#
-data_folder_name  = '2026-11-30_spectral_calib_CL_75mm'
+data_folder_name  = '2026-12-01_spectral_calib'
 pattern           = dict(pattern_to_display = 'gray_0', pattern_dim = '1D', scan_mode = 'Walsh_sparse',
                          Np = 128, pattern_thickness = 16)   # pattern of the DMD : trigger of the cameras (and light sheet with the laser)
 #%% setup the Spectrograph
@@ -253,9 +253,13 @@ fit, table = sc.calibrate(measurements,
 calib = sc.new_calib_entry(fit, grooves = spectrograph.get_grating().grooves,
                            slit_width_um = spectrograph_params_calib.slit_width,
                            data = calib_path + '.npz')
+# dispersion (nm/px) at the edges and the center of the sensor, and span = total spectral width seen by the camera
+# (from the edge of the first pixel to the edge of the last one, full sensor, binningX = 1), stored in the calibration
+calib['dispersion'] = sc.dispersion_summary(calib, Lc_list)
 sc.plot_calibration(measurements, calib, table, save_path = data_path)
 sc.save_calibration(calib_path + '.npz', measurements, calib, table)
 print(calib)
+sc.print_dispersion(calib['dispersion'])
 #%% A6 Write the calibration in WAVELENGTH_CALIB (spas/spectral_calib_SPIM1D.py), check the figures before. Used immediately, no restart needed
 # stored for this slit width (the calibrations of the other widths are kept) ; the mean resolution (380 - 930 nm) becomes resolution_th
 sc.write_wavelength_calib(grating_nbr, calib, use_resolution = True)
@@ -268,9 +272,9 @@ transfer_data_spectral_calib(calib, spectrograph_params_calib, cam_spec_params_c
 spectrograph_params = spectrograph.setup(grating_nbr = grating_nbr, position = 578, print_position = True)
 cam_spec_params = cam_spec.setup(expos_time = 0.1, binningX = 8, binningY = 8, snapshot = True)
 image, expos_time, saturated = snap_spec_auto(0.1)
-plot_spectrum(image, cam_spec_params, spectrograph_params, light_sheet = False)   # lamp : no correction
+plot_spectrum(image, cam_spec_params, spectrograph_params)
 wavelengths = define_wavelengths_matrix(cam_spec_params, [(spectrograph_params.position, grating_nbr)], verbose = True,
-                                        slit_width_um = spectrograph_params.slit_width, light_sheet = False)   # lamp : no correction
+                                        slit_width_um = spectrograph_params.slit_width)
 resolution = spectral_resolution(cam_spec_params, [(spectrograph_params.position, grating_nbr)], verbose = True,
                                  slit_width_um = spectrograph_params.slit_width)   # (nm), binning 8 included
 cam_spec_params = cam_spec.setup(expos_time = 0.05, binningX = 1, binningY = 8, snapshot = True)   # back to the calibration settings

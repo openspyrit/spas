@@ -817,6 +817,9 @@ def transfer_data_spectral_calib(calib, spectrograph_params, cam_spec_params, me
     metadata = {}
     for key, value in calib.items():
         metadata['a)_CALIB_' + key] = to_json(value)
+    if 'dispersion' in calib:
+        metadata['a)_CALIB_span_mean (nm)'] = calib['dispersion']['span_mean_nm']
+        metadata['a)_CALIB_dispersion_mean (nm per px)'] = calib['dispersion']['disp_mean_nm_px']
     metadata['a)_CALIB_Lc_list (nm)'] = str([float(m['Lc']) for m in measurements])
     if any('laser_nm' in m for m in measurements):
         metadata['a)_CALIB_laser_list (nm)'] = str([float(m['laser_nm']) for m in measurements])
