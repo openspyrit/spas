@@ -12,8 +12,8 @@ import numpy as np
 
 
 #%% read raw_data
-data_folder_name = '2026-11-27_spectral_calib_CL_75mm'
-data_name = 'obj_ball-fluo-cuve_source_laser-473nm_Lc_600.0nm_Gr_1_Walsh_sparse_im_4x256_ti_500ms_zoom_x1'
+data_folder_name = '2026-12-01_Drosophila'#'2026-11-27_spectral_calib_CL_75mm'
+data_name = 'obj_cuve_n2-leg_n2_source_lasers-473-561nm_Lc_511nm_Gr_1_Walsh_sparse_im_16x128_ti_2000ms_zoom_x1'#'obj_ball-fluo-cuve_source_laser-473nm_Lc_600.0nm_Gr_1_Walsh_sparse_im_4x256_ti_500ms_zoom_x1'
 
 foldername = '../../data/' + data_folder_name + '/' + data_name + '/'
 spectral_raw_data_name = 'raw_data/spectral_Ny_7.3225737mm_Gr_1_Lc_600.0nm_NA_0.npz'
