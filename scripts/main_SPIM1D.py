@@ -53,8 +53,8 @@ position = stage.read_position(verbose = True)
 
 obj_stage.go_to_last_position(verbose = True)   # collection objective back to its position of the last session
 
-exc_lambda = 594 # (nm)
-combi.set_power(exc_lambda, 40, unit = 'mW')   # laser (nm), power
+exc_lambda = 473 # (nm)
+combi.set_power(exc_lambda, 20, unit = 'mW')   # laser (nm), power
 combi.laser_on(exc_lambda)
 #%% offset of the patterns on the DMD (for play_one_pattern)
 offset_vert = 0   # (micromirrors) vertical shift from the center of the DMD, > 0 : the pattern moves up
@@ -86,7 +86,7 @@ mirror.set_position('spatial', verbose = True)
 shutter.open()
 stage.stage_adjustment(obj_stage = obj_stage, cam = cam_spat, x = x_win + combi.control_window_size()[0], y = y_win + combi.control_window_size()[1] + 20, align = 'right')  
 time.sleep(1)
-play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, pattern_to_display = 'gray_33',                  
+play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, pattern_to_display = 'gray_0',                  
                  pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
                  offset_vert = offset_vert, offset_horz = offset_horz) 
 cam_spat.display(display_max = True, display_profile = True)
@@ -96,12 +96,12 @@ combi_params = combi.get_params(verbose = True)
 position = stage.read_position(verbose = True)
 #%% setup the Spectrograph
 spectrograph_params = spectrograph.setup(grating_nbr =   1,  print_select   = True,   # Arg: 1 => 300 l/mm. 2: Doesn't exist
-                                         position    = 640,  print_position = True,   # the central wavelength of the grating (nm)
+                                         position    = 525,  print_position = True,   # the central wavelength of the grating (nm)
                                          slit_width  = 350,                          # (µm) width of the manual input slit as set on the spectrograph : wavelength calibration of this width
                                          input_port  = None,                         # 'direct' or 'side', None : not changed
                                          output_port = None, print_ports  = True)    # 'direct' or 'side', None : not changed
 #%% setup Spectral Camera
-cam_spec_params = cam_spec.setup(expos_time  = 0.5,        # (s)
+cam_spec_params = cam_spec.setup(expos_time  = 4,        # (s)
                                  gain        = 1,        # 1 or 2                              
                                  width       = 2048,     # max = 2048
                                  height      = 2048,     # max = 2048
@@ -114,8 +114,8 @@ cam_spec_params = cam_spec.setup(expos_time  = 0.5,        # (s)
 #%% get a snapshot of the spectral camera
 mirror.set_position('spectral', verbose = True)
 shutter.open()
-DMD_params = play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spec_params, zoom = 1, pattern_to_display = 'gray_3', 
-                              pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 4,
+DMD_params = play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spec_params, zoom = 1, pattern_to_display = 'gray_0', 
+                              pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
                               offset_vert = offset_vert, offset_horz = offset_horz) 
 data = cam_spec.snapshot(tilt_image = False) # data_format accepted: 8 or 16 bits
 DMD.Halt()
@@ -130,7 +130,7 @@ shutter.open()
 stage.stage_adjustment(obj_stage = obj_stage, cam = cam_spec, x = cam_spec.display_width(curve = True, x_offset = x_offset) + 20, y = 0)   # window on the right of the integral curve
 time.sleep(1)
 DMD_params = play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spec_params, pattern_to_display = 'gray_0', 
-                              pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 4,
+                              pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
                               offset_vert = offset_vert, offset_horz = offset_horz) 
 cam_spec.display(display_max = False, display_integral = True, x_offset = x_offset)
 DMD.Halt()
@@ -140,23 +140,23 @@ position = stage.read_position(verbose = True)
 #%% setup acquisition
 setup_version            = 'setup_v1.0'
 collection_access        = 'public' #'private'#
-Np                       = 256      # Number of pixels in one dimension of the image (image: Np*Np)
-Nz                       = np.array([position[1]])# to move the stage to acquire the third spatial dimension
+Np                       = 128      # Number of pixels in one dimension of the image (image: Np*Np)
+Nz                       = np.array([position[1]])#np.linspace(7.3,7.6,4)# to move the stage to acquire the third spatial dimension
 pattern_thickness        = 16
 ti                       = cam_spec_params.exposure_time_μs / 1000 # Integration time of the spectral camera
 NAverages                = 1        # Number of avegare (the acquisition is accumulated before moving the grating)
 NRepetitions             = len(Nz)        # Number of repetitions (grating change after that, the acquisition is repeated)
-Lc                       = [(spectrograph_params.position, spectrograph_params.grating.current_grating_nbr)]#, (630, 1), (600, 1), (630, 1), (660, 1), (690, 1), (720, 1)]#, (922, 1), (927, 1)] # [(0, 1), (780, 1), (785, 1), (795, 1), (805, 1), (810, 1)] #[(0, 1), (676, 1), (686, 1), (696, 1), (706, 1), (716, 1)] #[(0, 1), (557, 1), (567, 1), (577, 1), (587, 1), (597, 1)] #[(0, 1), (526, 1), (536, 1), (546, 1), (556, 1), (566, 1)] #[(0, 1), (416, 1), (426, 1), (436, 1), (446, 1), (456, 1)] ##, (832, 2), (852, 2), (872, 2), (892, 2), (912, 2), (932, 2), (952, 2), (972, 2), (992, 2)]## # a vector containig the central wavelength following by the grating number
-array_to_move            = np.linspace(1, 10, 10, endpoint=True)
+Lc                       = [(spectrograph_params.position, spectrograph_params.grating.current_grating_nbr)]#[(511, 1), (615, 1)]#, (630, 1), (600, 1), (630, 1), (660, 1), (690, 1), (720, 1)]#, (922, 1), (927, 1)] # [(0, 1), (780, 1), (785, 1), (795, 1), (805, 1), (810, 1)] #[(0, 1), (676, 1), (686, 1), (696, 1), (706, 1), (716, 1)] #[(0, 1), (557, 1), (567, 1), (577, 1), (587, 1), (597, 1)] #[(0, 1), (526, 1), (536, 1), (546, 1), (556, 1), (566, 1)] #[(0, 1), (416, 1), (426, 1), (436, 1), (446, 1), (456, 1)] ##, (832, 2), (852, 2), (872, 2), (892, 2), (912, 2), (932, 2), (952, 2), (972, 2), (992, 2)]## # a vector containig the central wavelength following by the grating number
+# array_to_move            = np.linspace(1, 10, 10, endpoint=True)
 zoom                     = 1        # Numerical zoom applied in the DMD
 xw_offset                = 128      # Default = 128
 yh_offset                = 0        # Default = 0
 pattern_compression      = 1
 pattern_dim              = '1D'
 scan_mode                = 'Walsh_sparse'  #'Walsh_inv' #'Raster_inv' #'Raster' #
-source                   = 'lasers-561nm'#white_LED'#'No source'#'White_Zeiss_lamp'#'Thorlabs_White_halogen_lamp'#'HG-1_Oceanoptics'#No-light'#'Bioblock'#'Laser_405nm_1.2W_A_0.14'#'''#' + white LED might'#
-object_name              = 'cuve-fluo'#'leg_n1-3_p1_y0.05'#'fluo_µsphere-gel-bin10' #
-data_folder_name         = '2026-12-01_cuve-fluo'#'Drosophila'#'Patient-69_exvivo_LGG_BU'
+source                   = 'lasers-473-561nm'#white_LED'#'No source'#'White_Zeiss_lamp'#'Thorlabs_White_halogen_lamp'#'HG-1_Oceanoptics'#No-light'#'Bioblock'#'Laser_405nm_1.2W_A_0.14'#'''#' + white LED might'#
+object_name              = 'cuve_n2-leg_n2'#'fluo_µsphere-gel-bin10' #'cuve-fluo'#
+data_folder_name         = '2026-12-03_Drosophila'#'2026-12-01_cuve-fluo'#'Patient-69_exvivo_LGG_BU'
 data_name                = 'obj_' + object_name + '_source_' + source + '_Lc_' + str(Lc[0][0]) + 'nm_Gr_' + str(Lc[0][1]) + '_' + scan_mode + '_im_'+str(pattern_thickness)+'x'+str(Np)+'_ti_'+str(round(ti))+'ms_zoom_x'+str(zoom)
 
 all_path = func_path(data_folder_name, data_name, ask_overwrite = False)
@@ -170,9 +170,9 @@ if all_path.aborted == False:
     experiment_name      = data_name
     light_source         = source,
     object               = object_name
-    filter               = 'Notch filter at 473, 514, 561 and 594 nm' #+ OD=0.3',''No filter',#'linear colored filter',#'Orange filter (600nm)',#'Dichroic_420nm',#'HighPass_500nm + LowPass_750nm + Dichroic_560nm',#'BandPass filter 560nm Dl=10nm',#'None', # + , #'Nothing',#'Diffuser + HighPass_500nm + LowPass_750nm',##'Microsope objective x40',#'' linear colored filter + OD#0',#'Nothing',#
-    description          = 'cuve of fluo to see if correction field intensity is ok'
-    # description          = 'Sample: 5–6 Drosophila melanogaster legs with GFP and RFP fluoresence in muscles. Wavelength vector calibrated with the HG-1 lamp (spectral_calib_SPIM1D). Optical setup: DMD -- 200mm --> Lens(f=200) -- 200mm --> objx4 -- 18mm --> sample' 
+    filter               = 'Notch filter at 473+/-12.5, 561+/-18 nm' #+ OD=0.3',''No filter',#'linear colored filter',#'Orange filter (600nm)',#'Dichroic_420nm',#'HighPass_500nm + LowPass_750nm + Dichroic_560nm',#'BandPass filter 560nm Dl=10nm',#'None', # + , #'Nothing',#'Diffuser + HighPass_500nm + LowPass_750nm',##'Microsope objective x40',#'' linear colored filter + OD#0',#'Nothing',#
+    # description          = 'cuve of fluo to see if correction field intensity is ok'
+    description          = 'Sample: 5–6 Drosophila melanogaster legs with GFP and RFP fluoresence in muscles. Wavelength vector calibrated with the HG-1 lamp (spectral_calib_SPIM1D). Optical setup: DMD -- 90mm --> Lens(f=100) -- 110mm --> objx4 -- 18mm --> sample. [axis1=> +0.2mm, axis3=> +0.1mm]' 
     
     acquisition_params = AcquisitionParameters(pattern_compression = pattern_compression, pattern_dimension_x = pattern_thickness, pattern_dimension_y = Np, 
                                                zoom = zoom, xw_offset = xw_offset, yh_offset = yh_offset, mask_index = mask_index, 
@@ -183,7 +183,7 @@ if all_path.aborted == False:
     
     acquisition_params.wavelengths = define_wavelengths_matrix(cam_spec_params, Lc, display_figure = False, verbose = True)   # (len(Lc), width) : one wavelength vector per Lc
     
-    stage_params = stage_parameters(array_to_move = array_to_move)
+    stage_params = stage_parameters(array_to_move = Nz)
                         
     try: 
         change_patterns(DMD = DMD, acquisition_params = acquisition_params, zoom = zoom, xw_offset = xw_offset, yh_offset = yh_offset, 
@@ -246,7 +246,9 @@ lambda_central = None    # (nm) center of the spectral band summed for the recon
 c_step         = 10      # half width of the spectral band (spectral channels)
 crop_level     = 0.3     # columns of H_exp kept where I(x) > crop_level * max(I) : outside the patterns (stray light) only adds noise
 bin_x          = None    # binning of the columns of H_exp, None : the smallest one giving fewer pixels than patterns (well-posed pseudo-inverse)
-rcond          = 1e-3    # pseudo-inverse : singular values < rcond * the largest one are ignored (regularization)
+Nx_full        = True    # True : x on M pixels like had_reco_all, the window of M * bin_x columns is centered on the light sheet and
+                         # also takes columns with I(x) < crop_level * max(I) (noisier at the edges) ; False : lit columns only (Nx <= M)
+rcond          = 1e-3    # pseudo-inverse : singular values < rcond * the largest one are ignored (regularization). If noisy, increase the value to 1e-2
 med_filt       = True    # median filter 3x3 on each image of the spectral camera before the reconstruction
 save_fig       = True
 
@@ -307,7 +309,12 @@ keep = np.flatnonzero(illum > crop_level * illum.max())
 x1, x2 = keep[0], keep[-1] + 1
 if bin_x is None:
     bin_x = int(np.ceil((x2 - x1) / M))
-x2 = x1 + (x2 - x1) // bin_x * bin_x   # multiple of bin_x
+if Nx_full:   # window of M * bin_x columns centered on the lit columns, inside H_exp
+    width = min(M * bin_x, H_exp.shape[1] // bin_x * bin_x)
+    x1 = int(np.clip((x1 + x2) // 2 - width // 2, 0, H_exp.shape[1] - width))
+    x2 = x1 + width
+else:
+    x2 = x1 + (x2 - x1) // bin_x * bin_x   # multiple of bin_x
 H_crop = H_exp[:, x1:x2].reshape(M, -1, bin_x).mean(axis = 2)
 illum_crop = np.clip(illum[x1:x2].reshape(-1, bin_x).mean(axis = 1), crop_level * illum.max(), None)
 print('columns kept : ' + str(x1) + ' - ' + str(x2 - 1) + ' of ' + str(H_exp.shape[1]) + ', binned by ' + str(bin_x) +
@@ -339,6 +346,15 @@ def orient(rec):   # (slit, x) -> same orientation as the previous reconstructio
 rec       = orient(m @ H_pinv.T)         # f(x), illumination corrected
 rec_nocor = orient(m @ H_pinv_nocor.T)   # I(x) * f(x)
 
+# --- hyperspectral cube, illumination corrected : (slit, x, lambda), same axis order as had_reco_all
+# (slit binned like live_hadamard_reco : slit pixels / M, x = the Nx columns of H_crop, all the spectral channels of Lc[iLc_reco])
+from spas.reconstruction_SPIM1D import binArray
+had_exp_reco_all = np.einsum('slm,xm->sxl', y, H_pinv)
+bin_slit = had_exp_reco_all.shape[0] / M   # same binning factor as live_hadamard_reco
+if bin_slit != 1:
+    had_exp_reco_all = binArray(had_exp_reco_all, 0, bin_slit, bin_slit)
+print('had_exp_reco_all : ' + str(had_exp_reco_all.shape) + ' (slit, x, lambda)')
+
 # --- figures
 fig, axs = plt.subplots(1, 3, figsize = (15, 5))
 axs[0].plot(np.arange(H_exp.shape[1]), H_exp[0], label = 'H_exp[0]')
@@ -356,6 +372,8 @@ plt.tight_layout()
 if save_fig:
     plt.savefig(all_path.overview_path + '/spectral_GRAY_IMAGE_reco_by_H_exp_' + H_exp_key + '_' + str(round(lambda_central)) + 'nm.png',
                 dpi = 300, bbox_inches = 'tight')
+#%% Plot Spatial and had reconstruction
+plot_acqui(had_exp_reco_all, spatial_acqui, acquisition_params, all_path)#, med_filt = True)
 #%%
 import collections
 collections.Callable = collections.abc.Callable
