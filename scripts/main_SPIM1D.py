@@ -146,7 +146,7 @@ pattern_thickness        = 16
 ti                       = cam_spec_params.exposure_time_μs / 1000 # Integration time of the spectral camera
 NAverages                = 1        # Number of avegare (the acquisition is accumulated before moving the grating)
 NRepetitions             = len(Nz)        # Number of repetitions (grating change after that, the acquisition is repeated)
-Lc                       = [(spectrograph_params.position, spectrograph_params.grating.current_grating_nbr)]#[(511, 1), (615, 1)]#, (630, 1), (600, 1), (630, 1), (660, 1), (690, 1), (720, 1)]#, (922, 1), (927, 1)] # [(0, 1), (780, 1), (785, 1), (795, 1), (805, 1), (810, 1)] #[(0, 1), (676, 1), (686, 1), (696, 1), (706, 1), (716, 1)] #[(0, 1), (557, 1), (567, 1), (577, 1), (587, 1), (597, 1)] #[(0, 1), (526, 1), (536, 1), (546, 1), (556, 1), (566, 1)] #[(0, 1), (416, 1), (426, 1), (436, 1), (446, 1), (456, 1)] ##, (832, 2), (852, 2), (872, 2), (892, 2), (912, 2), (932, 2), (952, 2), (972, 2), (992, 2)]## # a vector containig the central wavelength following by the grating number
+Lc                       = [(spectrograph_params.position, spectrograph_params.grating.current_grating_nbr)]#[(511, 1), (611, 1)]#, (630, 1), (600, 1), (630, 1), (660, 1), (690, 1), (720, 1)]#, (922, 1), (927, 1)] # [(0, 1), (780, 1), (785, 1), (795, 1), (805, 1), (810, 1)] #[(0, 1), (676, 1), (686, 1), (696, 1), (706, 1), (716, 1)] #[(0, 1), (557, 1), (567, 1), (577, 1), (587, 1), (597, 1)] #[(0, 1), (526, 1), (536, 1), (546, 1), (556, 1), (566, 1)] #[(0, 1), (416, 1), (426, 1), (436, 1), (446, 1), (456, 1)] ##, (832, 2), (852, 2), (872, 2), (892, 2), (912, 2), (932, 2), (952, 2), (972, 2), (992, 2)]## # a vector containig the central wavelength following by the grating number
 # array_to_move            = np.linspace(1, 10, 10, endpoint=True)
 zoom                     = 1        # Numerical zoom applied in the DMD
 xw_offset                = 128      # Default = 128
@@ -220,7 +220,10 @@ raw_data =  acquire(DMD                 = DMD,
                     all_path            = all_path,
                     verbose             = False,
                     acquisition_arm     = 'spectral',
-                    combi_params        = combi_params)
+                    combi_params        = combi_params,
+                    combi               = combi,   # lasers switched with the grating : Lc 511 nm -> 473 ON / 561 OFF, Lc 611 nm -> 473 OFF / 561 ON
+                    laser_switch        = {511: {473: 'ON', 561: 'OFF'}, 611: {473: 'OFF', 561: 'ON'}},
+                    laser_wait_s        = 120)     # (s) stabilization of the lasers after a switch
 #%% Specral reconstruction
 from scipy import signal
 new_raw = np.zeros(raw_data.shape)

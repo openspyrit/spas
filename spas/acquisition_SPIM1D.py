@@ -807,7 +807,9 @@ def acquire(DMD: ALP4,
             verbose,
             acquisition_arm,
             combi_params = None,
-            combi = None):
+            combi = None,
+            laser_switch: dict = {511: {473: 'ON', 561: 'OFF'}, 611: {473: 'OFF', 561: 'ON'}},
+            laser_wait_s: float = 120):
     """
     
 
@@ -844,8 +846,13 @@ def acquire(DMD: ALP4,
         Power and ON/OFF state of the lasers of the combiner (combi.get_params()), saved in the metadata.
         None : read from combi if given, else not saved.
     combi: Class.
-        To control the laser combiner. Used only if combi_params is None : the power and the ON/OFF
-        state of the lasers are then read at the beginning of the acquisition.
+        To control the laser combiner. If combi_params is None, the power and the ON/OFF state of the
+        lasers are read at the beginning of the acquisition. Also used to switch the lasers with laser_switch.
+    laser_switch: dict.
+        {central wavelength Lc (nm): {laser (nm): 'ON' or 'OFF'}} : before the acquisitions of this Lc, the lasers
+        are switched (only if combi is given). Default : Lc 511 nm -> 473 ON, 561 OFF ; Lc 611 nm -> 473 OFF, 561 ON.
+    laser_wait_s: float.
+        (s) waiting time after a switch for the lasers to stabilize (shutter closed meanwhile).
 
     Returns
     -------
@@ -865,12 +872,25 @@ def acquire(DMD: ALP4,
         check_trigger_timing(cam_spec, DMD_params)
     mirror.set_position(acquisition_arm, verbose = True)
     shutter.open()
-    for iNR in range(acquisition_params.NRepetitions):#tqdm(range(acquisition_params.NRepetitions)):
-        print('\n')
-        stage.move_axis(axis = '2', array_to_move = [acquisition_params.Nz[iNR]], verbose = True)
-        for iLc in range(len(acquisition_params.Lc)):#tqdm(range(len(acquisition_params.Lc))):
-            spectrograph.setup(grating_nbr =  acquisition_params.Lc[iLc][1], print_select   = False,
-                               position    =  acquisition_params.Lc[iLc][0], print_position = True)
+    for iLc in range(len(acquisition_params.Lc)):#tqdm(range(len(acquisition_params.Lc))):
+        # all the positions of the PI stage are acquired before changing the position of the grating
+        spectrograph.setup(grating_nbr =  acquisition_params.Lc[iLc][1], print_select   = False,
+                           position    =  acquisition_params.Lc[iLc][0], print_position = True)
+        Lc_nm = acquisition_params.Lc[iLc][0]
+        if combi is not None and Lc_nm in laser_switch:
+            shutter.close()
+            for laser_nm, state in laser_switch[Lc_nm].items():
+                if state == 'ON':
+                    combi.laser_on(laser_nm)
+                else:
+                    combi.laser_off(laser_nm)
+                print('Lc = ' + str(Lc_nm) + ' nm : laser ' + str(laser_nm) + ' nm ' + state)
+            print('waiting ' + str(laser_wait_s) + ' s for the lasers to stabilize')
+            time.sleep(laser_wait_s)
+            shutter.open()
+        for iNR in range(acquisition_params.NRepetitions):#tqdm(range(acquisition_params.NRepetitions)):
+            print('\n')
+            stage.move_axis(axis = '2', array_to_move = [acquisition_params.Nz[iNR]], verbose = True)
             for NA in range(acquisition_params.NAverages):#tqdm(range(acquisition_params.NAverages)):
                 boucle = boucle + 1                
                 print('Iteration : ' + str(boucle) + ' / ' + str(total_loop))
