@@ -166,9 +166,45 @@ class PIStage:
         return position
 
 
-    def move_axis(self, axis: str = '2', array_to_move = np.empty(0), verbose: bool = False):
+    def move_time(self, axis: str, distance: float) -> float:
         """
-        Move one axis successively to each position of array_to_move
+        Theoretical time of a move of the axis, from its velocity (VEL), acceleration (ACC) and deceleration (DEC)
+        set in the controller : trapezoidal velocity profile, or triangular if the distance is too short to
+        reach the velocity.
+
+        Parameters
+        ----------
+        axis : str
+            the axis ('1', '2' or '3').
+        distance : float
+            (mm) length of the move (absolute value used).
+
+        Returns
+        -------
+        t : float
+            (s) time of the move, None if the parameters cannot be read from the controller.
+        """
+        try:
+            v = float(self.pidevice.qVEL(axis)[axis])
+            a = float(self.pidevice.qACC(axis)[axis])
+            d = float(self.pidevice.qDEC(axis)[axis])
+        except Exception:
+            return None
+        distance = abs(distance)
+        if distance == 0:
+            return 0.0
+        d_acc, d_dec = v ** 2 / (2 * a), v ** 2 / (2 * d)   # distances to reach v and to stop from v
+        if distance >= d_acc + d_dec:   # trapezoid : acceleration, constant velocity, deceleration
+            return v / a + v / d + (distance - d_acc - d_dec) / v
+        v_peak = np.sqrt(2 * distance * a * d / (a + d))   # triangle : the velocity v is not reached
+        return v_peak / a + v_peak / d
+
+
+    def move_axis(self, axis: str = '2', array_to_move = np.empty(0), verbose: bool = False, settle_s: float = 0.2):
+        """
+        Move one axis successively to each position of array_to_move. After each MOV command, the program waits
+        until the controller says the axis is on target AND at least the theoretical time of the move
+        (move_time : velocity, acceleration, deceleration) plus settle_s.
 
         Parameters
         ----------
@@ -177,7 +213,9 @@ class PIStage:
         array_to_move : list or numpy array.
             the positions (mm) to reach. The values are absolute values.
         verbose : bool, optional
-            print each position reached. The default is False.
+            print each position reached, with the theoretical and the measured times of the move. The default is False.
+        settle_s : float, optional
+            (s) time added to the theoretical time of the move, for the stage to stabilize. The default is 0.2.
         """
         array_to_move = np.atleast_1d(array_to_move)
         min_range = self.pidevice.qTMN(axis)[axis]
@@ -190,10 +228,18 @@ class PIStage:
 
         for position in array_to_move:
             position = float(position)
+            t_move = self.move_time(axis, position - self.pidevice.qPOS(axis)[axis])
+            t0 = time.time()
             self.pidevice.MOV(axis, position)
             self.tools.waitontarget(self.pidevice, axis)
+            t_on_target = time.time() - t0
+            t_wait = (t_move if t_move is not None else 0) + settle_s - t_on_target
+            if t_wait > 0:
+                time.sleep(t_wait)
             if verbose:
-                print('stage on target: ' + str(position) + ' mm')
+                print('stage on target: ' + str(position) + ' mm (theoretical move ' +
+                      (str(round(t_move, 2)) + ' s' if t_move is not None else 'unknown') +
+                      ', on target after ' + str(round(t_on_target, 2)) + ' s, total wait ' + str(round(time.time() - t0, 2)) + ' s)')
 
 
     def go_to_zero(self):
