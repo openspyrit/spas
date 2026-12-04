@@ -101,7 +101,7 @@ spectrograph_params = spectrograph.setup(grating_nbr =   1,  print_select   = Tr
                                          input_port  = None,                         # 'direct' or 'side', None : not changed
                                          output_port = None, print_ports  = True)    # 'direct' or 'side', None : not changed
 #%% setup Spectral Camera
-cam_spec_params = cam_spec.setup(expos_time  = 4,        # (s)
+cam_spec_params = cam_spec.setup(expos_time  = 5,        # (s)
                                  gain        = 1,        # 1 or 2                              
                                  width       = 2048,     # max = 2048
                                  height      = 2048,     # max = 2048
@@ -124,7 +124,7 @@ shutter.close()
 #%% display spectral camera in continous mode
 x_offset = 0      # (pixels) horizontal position of the camera window (0 = left edge of the screen, < 0 : off the screen on the left)
 x_win, y_win = cam_spec.display_below_integral(x_offset = x_offset)
-combi.control(x = x_win, y = y_win)   # control of the lasers : below the integral curve, on the left
+combi.control(x = x_win, y = y_win)   # control of the lasers : below the integral curve, on the leftcombi.get_params(verbose = True)
 mirror.set_position('spectral', verbose = True)
 shutter.open()
 stage.stage_adjustment(obj_stage = obj_stage, cam = cam_spec, x = cam_spec.display_width(curve = True, x_offset = x_offset) + 20, y = 0)   # window on the right of the integral curve
@@ -141,7 +141,7 @@ position = stage.read_position(verbose = True)
 setup_version            = 'setup_v1.0'
 collection_access        = 'public' #'private'#
 Np                       = 256      # Number of pixels in one dimension of the image (image: Np*Np)
-Nz                       = np.linspace(7.1,7.6,6)#np.array([position[1]])# to move the stage to acquire the third spatial dimension
+Nz                       = np.linspace(6.9,7.2,3)#np.array([position[1]])# to move the stage to acquire the third spatial dimension
 pattern_thickness        = 16
 ti                       = cam_spec_params.exposure_time_μs / 1000 # Integration time of the spectral camera
 NAverages                = 1        # Number of avegare (the acquisition is accumulated before moving the grating)
@@ -155,8 +155,8 @@ pattern_compression      = 1
 pattern_dim              = '1D'
 scan_mode                = 'Walsh_sparse'  #'Walsh_inv' #'Raster_inv' #'Raster' #
 source                   = 'lasers-473-561nm'#white_LED'#'No source'#'White_Zeiss_lamp'#'Thorlabs_White_halogen_lamp'#'HG-1_Oceanoptics'#No-light'#'Bioblock'#'Laser_405nm_1.2W_A_0.14'#'''#' + white LED might'#
-object_name              = 'cuve_n2-leg_n2_3D'#'fluo_µsphere-gel-bin10' #'cuve-fluo'#
-data_folder_name         = '2026-12-03_Drosophila'#'2026-12-01_cuve-fluo'#'Patient-69_exvivo_LGG_BU'
+object_name              = 'cuve_n1-leg_n3_3D'#'fluo_µsphere-gel-bin10' #'cuve-fluo'#
+data_folder_name         = '2026-12-04_Drosophila'#'2026-12-01_cuve-fluo'#'Patient-69_exvivo_LGG_BU'
 data_name                = 'obj_' + object_name + '_source_' + source + '_Lc_' + str(Lc[0][0]) + 'nm_Gr_' + str(Lc[0][1]) + '_' + scan_mode + '_im_'+str(pattern_thickness)+'x'+str(Np)+'_ti_'+str(round(ti))+'ms_zoom_x'+str(zoom)
 
 all_path = func_path(data_folder_name, data_name, ask_overwrite = False)
@@ -223,15 +223,15 @@ raw_data =  acquire(DMD                 = DMD,
                     combi_params        = combi_params,
                     combi               = combi,   # lasers switched with the grating : Lc 511 nm -> 473 ON / 561 OFF, Lc 611 nm -> 473 OFF / 561 ON
                     laser_switch        = {525: {473: 'ON', 561: 'OFF'}, 611: {473: 'OFF', 561: 'ON'}},
-                    laser_wait_s        = 180,     # (s) stabilization of the lasers after a switch
+                    laser_wait_s        = 120,     # (s) stabilization of the lasers after a switch
                     skip_existing       = True,    # True : the spectral acquisitions already in raw_data are loaded, not acquired again (to complete an interrupted acquisition)
                     spatial_lasers      = {473: 'ON', 561: 'ON'})   # lasers of the spatial images, None : left as after the spectral acquisitions
 #%% Specral reconstruction
 from scipy import signal
-new_raw = np.zeros(raw_data.shape)
-for i in range(raw_data.shape[2]):
-    new_raw[:,:,i,0,0,0] = signal.medfilt2d(raw_data[:,:,i,0,0,0], kernel_size=3)
-    
+new_raw = np.zeros(raw_data.shape)   # median filter 3x3 on all the images : patterns, NA, Lc, Nz
+for idx in np.ndindex(raw_data.shape[2:]):
+    new_raw[(slice(None), slice(None)) + idx] = signal.medfilt2d(raw_data[(slice(None), slice(None)) + idx].astype(float), kernel_size=3)
+
 had_reco_all = live_hadamard_reco(new_raw, acquisition_params)
 #%% Spatial reconstruction
 spatial_acqui = spatial_reco(acquisition_params, all_path)
@@ -240,19 +240,19 @@ plot_acqui(had_reco_all, spatial_acqui, acquisition_params, all_path)#, med_filt
 #%% Reconstruction with the experimental matrix H_exp (main_SPIM1D_light-sheet_calib.py) of the laser(s) used
 # pseudo-inverse of H_exp[i, x] = I(x) * h_i(x) : hyperspectral cube with the illumination of the light sheet corrected (see had_exp_reco)
 had_exp_reco_all = had_exp_reco(raw_data, acquisition_params, combi_params, all_path,
-                                H_exp_key      = None,   # None : the lasers ON during the acquisition (combi_params), or a key of the file : '473nm', ...
-                                iLc_reco       = 0,      # index of the central wavelength Lc to reconstruct
-                                lambda_central = None,   # (nm) center of the spectral band summed for the figure, None : Lc[iLc_reco]
+                                H_exp_key      = {525: '473nm', 611: '561nm'},   # lasers of laser_switch (lasers_state empty in metadata.json) ; None : lasers ON for each Lc (acquisition_params.lasers_state, else combi_params), a key of the file : '473nm', ... or {Lc : key} : {525: '473nm', 611: '561nm'}
+                                iLc_reco       = None,   # None : all the Lc, or index of the only central wavelength Lc to reconstruct
+                                lambda_central = None,   # (nm) center of the spectral band summed for the figures, None : Lc of each figure
                                 c_step         = 10,     # half width of the spectral band of the figure (spectral channels)
                                 crop_level     = 0.3,    # columns of H_exp kept where I(x) > crop_level * max(I) : outside the patterns (stray light) only adds noise
                                 bin_x          = None,   # binning of the columns of H_exp, None : the smallest one giving fewer pixels than patterns (well-posed pseudo-inverse)
-                                Nx_full        = True,   # True : x on M pixels like had_reco_all (also columns with I(x) < crop_level * max(I), noisier at the edges) ; False : lit columns only
+                                Nx_full        = False,  # False : lit columns only (97 pixels) ; True : x on M pixels like had_reco_all, also the dark columns not modulated by the patterns -> noise x 100 (rcond >= 1e-2 needed)
                                 rcond          = 1e-3,   # pseudo-inverse : singular values < rcond * the largest one are ignored (regularization). If noisy, increase the value to 1e-2
                                 med_filt       = True,   # median filter 3x3 on each image of the spectral camera before the reconstruction
                                 save_fig       = True)
 #%% Plot Spatial and had reconstruction
 plot_acqui(had_exp_reco_all, spatial_acqui, acquisition_params, all_path, name = 'had_exp_reco',   # figures ..._had_exp_reco.png : the had_reco figures are not overwritten
-           iNR = 0, iLc = 0, plot_spatial = False)   # iLc = iLc_reco of had_exp_reco (first position Nz[0] only)
+           iLc = 0, plot_spatial = False)   # iLc = iLc_reco of had_exp_reco if only one Lc is reconstructed
 #%%
 import collections
 collections.Callable = collections.abc.Callable
