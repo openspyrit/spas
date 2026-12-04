@@ -590,7 +590,13 @@ def popup():
     return result["choice"]
 
    
-def runCam_thread(cam, acquisition_params, DMD_params, all_path, NR: int = 0, iLc: int = 0, NA: int = 0, first_acqui: bool = True, verbose: bool = False): 
+def raw_file_name(arm: str, acquisition_params, NR: int, iLc: int, NA: int) -> str:
+    """Name (without the extension .npz) of the raw data file of one acquisition in all_path.raw_data_path."""
+    return (arm + '_Ny_' + str(acquisition_params.Nz[NR]) + 'mm_Gr_' + str(acquisition_params.Lc[iLc][1]) +
+            '_Lc_' + str(acquisition_params.Lc[iLc][0]) + 'nm_NA_' + str(NA))
+
+
+def runCam_thread(cam,acquisition_params, DMD_params, all_path, NR: int = 0, iLc: int = 0, NA: int = 0, first_acqui: bool = True, verbose: bool = False): 
     """Acquire video with the Ximea camera in a thread
 
     Parameters:
@@ -616,7 +622,7 @@ def runCam_thread(cam, acquisition_params, DMD_params, all_path, NR: int = 0, iL
     exp_time = cam.get("ExposureTime")
     acquisition_params.receive_last_trig_spec = False
     arm = cam.arm
-    file_name = arm + '_Ny_' + str(acquisition_params.Nz[NR]) + 'mm_Gr_' + str(acquisition_params.Lc[iLc][1]) + '_Lc_' + str(acquisition_params.Lc[iLc][0]) + 'nm_NA_' + str(NA)# + '_NS_'
+    file_name = raw_file_name(arm, acquisition_params, NR, iLc, NA)
     ####################### start data acquisition ############################
     cam.setup_acquisition(nframes = acquisition_params.pattern_amount) 
     if first_acqui:
@@ -791,6 +797,35 @@ def wait_cam_thread(cam_thread: CamThread, DMD, shutter, cams: list):
         raise RuntimeError('acquisition aborted: ' + str(cam_thread.error)) from cam_thread.error
 
 
+def keep_system_awake(func):
+    """Decorator: prevent Windows from going to sleep (System Idle) while func runs.
+
+    The idle sleep timer only counts user inputs (keyboard, mouse), not a running program:
+    a long acquisition without any user action can be interrupted by the sleep of the PC
+    (the camera thread then stops and the frames are lost). SetThreadExecutionState asks Windows
+    to stay awake, the normal state is restored at the end, even after an error.
+    """
+    import ctypes
+    import functools
+
+    ES_CONTINUOUS      = 0x80000000
+    ES_SYSTEM_REQUIRED = 0x00000001
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        kernel32 = getattr(getattr(ctypes, 'windll', None), 'kernel32', None)
+        if kernel32 is not None:
+            kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+        try:
+            return func(*args, **kwargs)
+        finally:
+            if kernel32 is not None:
+                kernel32.SetThreadExecutionState(ES_CONTINUOUS)
+
+    return wrapper
+
+
+@keep_system_awake
 def acquire(DMD: ALP4,
             DMD_params,
             cam_spat: AndorCam,
@@ -809,7 +844,9 @@ def acquire(DMD: ALP4,
             combi_params = None,
             combi = None,
             laser_switch: dict = {511: {473: 'ON', 561: 'OFF'}, 611: {473: 'OFF', 561: 'ON'}},
-            laser_wait_s: float = 120):
+            laser_wait_s: float = 120,
+            skip_existing: bool = False,
+            spatial_lasers: dict = None):
     """
     
 
@@ -853,6 +890,15 @@ def acquire(DMD: ALP4,
         are switched (only if combi is given). Default : Lc 511 nm -> 473 ON, 561 OFF ; Lc 611 nm -> 473 OFF, 561 ON.
     laser_wait_s: float.
         (s) waiting time after a switch for the lasers to stabilize (shutter closed meanwhile).
+    skip_existing: bool.
+        True : to complete an interrupted acquisition. The spectral acquisitions whose raw data file already
+        exists in all_path.raw_data_path are not acquired again but loaded (no stage move, and no grating change
+        nor laser switch if all the positions of a Lc exist). The spatial acquisitions are then done for all the
+        positions Nz, and the metadata are saved with all the Nz and Lc. Keep the same data_name, Nz and Lc
+        as the interrupted acquisition. False (default) : everything is acquired, the existing files are overwritten.
+    spatial_lasers: dict.
+        {laser (nm): 'ON' or 'OFF'} : lasers switched before the spatial acquisitions done after the spectral ones
+        (only if combi is given), followed by laser_wait_s. None (default) : the lasers are left as they are.
 
     Returns
     -------
@@ -864,6 +910,38 @@ def acquire(DMD: ALP4,
     # total_iter = acquisition_params.pattern_amount * total_loop
     first_acqui = True
     boucle = 0
+    begin_acqui = time.time()
+    raw_data_arr = None
+    acq_aborded = False
+
+    def existing_file(iNR, iLc, NA):
+        """Path of the spectral raw data file already acquired, None if it must be acquired."""
+        if not skip_existing or acquisition_arm != 'spectral':
+            return None
+        path = all_path.raw_data_path + '/' + raw_file_name('spectral', acquisition_params, iNR, iLc, NA) + '.npz'
+        return path if os.path.exists(path) else None
+
+    def store(raw_data, iNR, iLc, NA):
+        """Store the frames of one acquisition in raw_data_arr (allocated at the first one)."""
+        nonlocal raw_data_arr
+        if raw_data_arr is None:
+            if raw_data is not None:
+                raw_data_arr = np.empty((raw_data.shape + (acquisition_params.NAverages,
+                                                           len(acquisition_params.Lc),
+                                                           acquisition_params.NRepetitions)), dtype=np.uint16)
+            elif acquisition_arm == 'spatial':
+                raw_data_arr = np.empty((cam_spat.get("AOIHeight"),
+                                         cam_spat.get("AOIWidth"),
+                                         acquisition_params.pattern_amount) +
+                                        (acquisition_params.NAverages,
+                                         len(acquisition_params.Lc),
+                                         acquisition_params.NRepetitions), dtype=np.uint16)
+        if acquisition_arm == 'spectral':
+            if cam_spec.snapshot_mode:
+                raw_data_arr[:, :, NA, iLc, iNR] = raw_data
+            else:
+                raw_data_arr[:, :, :, NA, iLc, iNR] = raw_data
+
     if combi_params is None and combi is not None:
         combi_params = combi.get_params(verbose = True)
     if acquisition_arm == 'spatial':
@@ -874,6 +952,16 @@ def acquire(DMD: ALP4,
     shutter.open()
     for iLc in range(len(acquisition_params.Lc)):#tqdm(range(len(acquisition_params.Lc))):
         # all the positions of the PI stage are acquired before changing the position of the grating
+        if all(existing_file(iNR, iLc, NA) is not None for iNR in range(acquisition_params.NRepetitions)
+                                                       for NA in range(acquisition_params.NAverages)):
+            # already acquired : loaded, the grating and the lasers are not changed
+            for iNR in range(acquisition_params.NRepetitions):
+                for NA in range(acquisition_params.NAverages):
+                    boucle = boucle + 1
+                    print('Iteration : ' + str(boucle) + ' / ' + str(total_loop) + ' already acquired, loaded : ' +
+                          os.path.basename(existing_file(iNR, iLc, NA)))
+                    store(np.load(existing_file(iNR, iLc, NA))['arr_0'], iNR, iLc, NA)
+            continue
         spectrograph.setup(grating_nbr =  acquisition_params.Lc[iLc][1], print_select   = False,
                            position    =  acquisition_params.Lc[iLc][0], print_position = True)
         Lc_nm = acquisition_params.Lc[iLc][0]
@@ -890,9 +978,15 @@ def acquire(DMD: ALP4,
             shutter.open()
         for iNR in range(acquisition_params.NRepetitions):#tqdm(range(acquisition_params.NRepetitions)):
             print('\n')
-            stage.move_axis(axis = '2', array_to_move = [acquisition_params.Nz[iNR]], verbose = True)
+            if any(existing_file(iNR, iLc, NA) is None for NA in range(acquisition_params.NAverages)):
+                stage.move_axis(axis = '2', array_to_move = [acquisition_params.Nz[iNR]], verbose = True)
             for NA in range(acquisition_params.NAverages):#tqdm(range(acquisition_params.NAverages)):
-                boucle = boucle + 1                
+                boucle = boucle + 1
+                if existing_file(iNR, iLc, NA) is not None:
+                    print('Iteration : ' + str(boucle) + ' / ' + str(total_loop) + ' already acquired, loaded : ' +
+                          os.path.basename(existing_file(iNR, iLc, NA)))
+                    store(np.load(existing_file(iNR, iLc, NA))['arr_0'], iNR, iLc, NA)
+                    continue
                 print('Iteration : ' + str(boucle) + ' / ' + str(total_loop))
                 acq_aborded = False
                 if verbose:            
@@ -927,27 +1021,8 @@ def acquire(DMD: ALP4,
                     
                     DMD.Halt()
                     print('DMD stopped')
-                    if first_acqui == True:
-                        if raw_data is not None:
-                            print('raw data is not None')
-                            raw_data_arr = np.empty((raw_data.shape + (acquisition_params.NAverages, 
-                                                                       len(acquisition_params.Lc), 
-                                                                       acquisition_params.NRepetitions)), dtype=np.uint16)
-                        else:
-                            if acquisition_arm == 'spatial':
-                                raw_data_arr = np.empty((cam_spat.get("AOIHeight"), 
-                                                         cam_spat.get("AOIWidth"), 
-                                                         acquisition_params.pattern_amount) + 
-                                                        (acquisition_params.NAverages, 
-                                                         len(acquisition_params.Lc), 
-                                                         acquisition_params.NRepetitions), dtype=np.uint16)
-                        first_acqui = False
-                    
-                    if acquisition_arm == 'spectral':
-                        if cam_spec.snapshot_mode:
-                            raw_data_arr[:, :, NA, iLc, iNR] = raw_data
-                        else:
-                            raw_data_arr[:, :, :, NA, iLc, iNR] = raw_data  
+                    store(raw_data, iNR, iLc, NA)
+                    first_acqui = False
                     # elif acquisition_arm == 'spatial':
                     #     if cam_spat.snapshot_mode:
                     #         raw_data_arr[:, :, NA, iLc, iNR] = raw_data
@@ -999,9 +1074,19 @@ def acquire(DMD: ALP4,
         elif acquisition_arm == 'spectral':
             check_trigger_timing(cam_spec, DMD_params)
         mirror.set_position(acquisition_arm, verbose = True)
+        if combi is not None and spatial_lasers:
+            # lasers of the spatial images (e.g. all ON), after the switches of the spectral acquisitions
+            for laser_nm, state in spatial_lasers.items():
+                if state == 'ON':
+                    combi.laser_on(laser_nm)
+                else:
+                    combi.laser_off(laser_nm)
+                print(acquisition_arm + ' acquisition : laser ' + str(laser_nm) + ' nm ' + state)
+            print('waiting ' + str(laser_wait_s) + ' s for the lasers to stabilize')
+            time.sleep(laser_wait_s)
         print(acquisition_arm + " acquisition is beginning")
         first_acqui = True
-        shutter.open()           
+        shutter.open()
         for iNR in range(acquisition_params.NRepetitions):#tqdm(range(acquisition_params.NRepetitions)):
             iLc = 0
             stage.move_axis(axis = '2', array_to_move = [acquisition_params.Nz[iNR]], verbose = True)

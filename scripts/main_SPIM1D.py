@@ -146,7 +146,7 @@ pattern_thickness        = 16
 ti                       = cam_spec_params.exposure_time_μs / 1000 # Integration time of the spectral camera
 NAverages                = 1        # Number of avegare (the acquisition is accumulated before moving the grating)
 NRepetitions             = len(Nz)        # Number of repetitions (grating change after that, the acquisition is repeated)
-Lc                       = [(511, 1), (611, 1)]#[(spectrograph_params.position, spectrograph_params.grating.current_grating_nbr)]#, (630, 1), (600, 1), (630, 1), (660, 1), (690, 1), (720, 1)]#, (922, 1), (927, 1)] # [(0, 1), (780, 1), (785, 1), (795, 1), (805, 1), (810, 1)] #[(0, 1), (676, 1), (686, 1), (696, 1), (706, 1), (716, 1)] #[(0, 1), (557, 1), (567, 1), (577, 1), (587, 1), (597, 1)] #[(0, 1), (526, 1), (536, 1), (546, 1), (556, 1), (566, 1)] #[(0, 1), (416, 1), (426, 1), (436, 1), (446, 1), (456, 1)] ##, (832, 2), (852, 2), (872, 2), (892, 2), (912, 2), (932, 2), (952, 2), (972, 2), (992, 2)]## # a vector containig the central wavelength following by the grating number
+Lc                       = [(525, 1), (611, 1)]#[(spectrograph_params.position, spectrograph_params.grating.current_grating_nbr)]#, (630, 1), (600, 1), (630, 1), (660, 1), (690, 1), (720, 1)]#, (922, 1), (927, 1)] # [(0, 1), (780, 1), (785, 1), (795, 1), (805, 1), (810, 1)] #[(0, 1), (676, 1), (686, 1), (696, 1), (706, 1), (716, 1)] #[(0, 1), (557, 1), (567, 1), (577, 1), (587, 1), (597, 1)] #[(0, 1), (526, 1), (536, 1), (546, 1), (556, 1), (566, 1)] #[(0, 1), (416, 1), (426, 1), (436, 1), (446, 1), (456, 1)] ##, (832, 2), (852, 2), (872, 2), (892, 2), (912, 2), (932, 2), (952, 2), (972, 2), (992, 2)]## # a vector containig the central wavelength following by the grating number
 # array_to_move            = np.linspace(1, 10, 10, endpoint=True)
 zoom                     = 1        # Numerical zoom applied in the DMD
 xw_offset                = 128      # Default = 128
@@ -172,7 +172,7 @@ if all_path.aborted == False:
     object               = object_name
     filter               = 'Notch filter at 473+/-12.5, 561+/-9 nm' #+ OD=0.3',''No filter',#'linear colored filter',#'Orange filter (600nm)',#'Dichroic_420nm',#'HighPass_500nm + LowPass_750nm + Dichroic_560nm',#'BandPass filter 560nm Dl=10nm',#'None', # + , #'Nothing',#'Diffuser + HighPass_500nm + LowPass_750nm',##'Microsope objective x40',#'' linear colored filter + OD#0',#'Nothing',#
     # description          = 'cuve of fluo to see if correction field intensity is ok'
-    description          = 'Sample: 5–6 Drosophila melanogaster legs with GFP and RFP fluoresence in muscles. Wavelength vector calibrated with the HG-1 lamp (spectral_calib_SPIM1D). Optical setup: DMD -- 90mm --> Lens(f=100) -- 110mm --> objx4 -- 18mm --> sample. [axis1=> +0.2mm, axis3=> +0.1mm]' 
+    description          = 'Sample: 5–6 Drosophila melanogaster legs with GFP and RFP fluoresence in muscles. Wavelength vector calibrated with the HG-1 lamp (spectral_calib_SPIM1D). Optical setup: DMD -- 90mm --> Lens(f=100) -- 110mm --> objx4 -- 18mm --> sample.' 
     
     acquisition_params = AcquisitionParameters(pattern_compression = pattern_compression, pattern_dimension_x = pattern_thickness, pattern_dimension_y = Np, 
                                                zoom = zoom, xw_offset = xw_offset, yh_offset = yh_offset, mask_index = mask_index, 
@@ -222,8 +222,10 @@ raw_data =  acquire(DMD                 = DMD,
                     acquisition_arm     = 'spectral',
                     combi_params        = combi_params,
                     combi               = combi,   # lasers switched with the grating : Lc 511 nm -> 473 ON / 561 OFF, Lc 611 nm -> 473 OFF / 561 ON
-                    laser_switch        = {511: {473: 'ON', 561: 'OFF'}, 611: {473: 'OFF', 561: 'ON'}},
-                    laser_wait_s        = 180)     # (s) stabilization of the lasers after a switch
+                    laser_switch        = {525: {473: 'ON', 561: 'OFF'}, 611: {473: 'OFF', 561: 'ON'}},
+                    laser_wait_s        = 180,     # (s) stabilization of the lasers after a switch
+                    skip_existing       = True,    # True : the spectral acquisitions already in raw_data are loaded, not acquired again (to complete an interrupted acquisition)
+                    spatial_lasers      = {473: 'ON', 561: 'ON'})   # lasers of the spatial images, None : left as after the spectral acquisitions
 #%% Specral reconstruction
 from scipy import signal
 new_raw = np.zeros(raw_data.shape)
