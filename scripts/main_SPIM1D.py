@@ -26,7 +26,7 @@ from spas.stage_collect_obj_module import CollectObjStage
 from spas.combiner_module import Combiner
 from spas.acquisition_SPIM1D import AcquisitionParameters, func_path, acquire, define_wavelengths_matrix, plot_spectrum
 from spas.reconstruction_SPIM1D import live_hadamard_reco, spatial_reco, had_exp_reco
-from spas.visualization_SPIM1D import plot_acqui, plot_3D
+from spas.visualization_SPIM1D import plot_acqui, plot_fusion_2D
 from spas.transfer_data_to_girder import transfer_data_SPIM1D
 #%% Initialize hardware
 spectrograph = Shamrock()
@@ -253,22 +253,22 @@ had_exp_reco_all = had_exp_reco(raw_data, acquisition_params, combi_params, all_
 #%% Plot Spatial and had reconstruction
 plot_acqui(had_exp_reco_all, spatial_acqui, acquisition_params, all_path, name = 'had_exp_reco',   # figures ..._had_exp_reco.png : the had_reco figures are not overwritten
            iLc = 0, plot_spatial = True)   # iLc = iLc_reco of had_exp_reco if only one Lc is reconstructed
-#%% 3D reconstruction : spatial arm, spectral arm (525 nm green, 611 nm red) and fusion, rotated with the mouse
-from IPython import get_ipython
-if get_ipython() is not None:   # console IPython (Spyder) : figures in windows, 3D views rotated with the mouse (%matplotlib inline to come back)
-    get_ipython().run_line_magic('matplotlib', 'qt')
-figs_3D = plot_3D(had_exp_reco_all, spatial_acqui, acquisition_params, all_path, name = 'had_exp_reco',   # or had_reco_all, name = 'had_reco'
-                  fov_slit_mm  = 2.98,    # (mm) field of view of the cube along the slit (propagation of the light sheet, rows)
-                  fov_x_mm     = 2.27,    # (mm) field of view of the cube along the DMD patterns (columns)
-                  px_spat_um   = 1.46,    # (µm) pixel of the spatial camera in the sample
-                  Lc_colors    = None,    # None : 525 nm green, 611 nm red, or {Lc : (r, g, b)}
-                  lambda_range = None,    # None : all the channels summed, or {Lc : (lambda_min, lambda_max)} : {525: (510, 560), 611: (590, 640)}
-                  smooth       = 1.0,     # (pixels) gaussian filter of the spectral images, 0 : none
-                  threshold    = 0.3,     # voxels plotted above threshold (0 : median, 1 : 99.9 percentile of each Lc)
-                  z_scale      = 4,       # exaggeration of z in the 3D views (Nz span 0.3 mm for 3 mm of field of view)
-                  register     = True,    # cubes placed on the spatial images by cross-correlation, False : centered
-                  marker_size  = 12,      # size of the voxels
-                  alpha_planes = 0.5)     # opacity of the spatial images in the fused view
+#%% 2D fusion : spatial camera (gray), 525 nm green, 611 nm red, each layer shown / hidden with a click on the legend (web browser)
+fig_2D = plot_fusion_2D(had_exp_reco_all, spatial_acqui, acquisition_params, all_path, name = 'had_exp_reco',   # or had_reco_all, name = 'had_reco'
+                        register          = True,     # cubes placed on the spatial images by cross-correlation, False : centered
+                        n_cols            = 4,        # panels per row : projection of the Nz, then one panel per Nz
+                        # spectral arm (hyperspectral cubes)
+                        spec_fov_slit_mm  = 2.98,     # (mm) field of view of the cube along the slit (propagation of the light sheet, rows)
+                        spec_fov_x_mm     = 2.27,     # (mm) field of view of the cube along the DMD patterns (columns)
+                        spec_colors       = None,     # None : 525 nm green, 611 nm red, or {Lc : (r, g, b)}
+                        spec_lambda_range = None,     # None : all the channels summed, or {Lc : (lambda_min, lambda_max)} : {525: (510, 560), 611: (590, 640)}
+                        spec_smooth       = 1.0,      # (pixels) gaussian filter of the spectral images, 0 : none
+                        spec_threshold    = 0.1,      # transparent below spec_threshold (0 : median, 1 : 99.9 percentile of each Lc) : higher = less noise
+                        spec_opacity      = 0.9,      # opacity at the maximum intensity
+                        # spatial arm (spatial camera)
+                        spat_px_um        = 1.46,     # (µm) pixel of the spatial camera in the sample
+                        spat_gamma        = 0.5,      # gamma of the spatial images (< 1 : dim structures enhanced)
+                        spat_bin          = 4)        # binning of the spatial images (2048 / 4 = 512 pixels)
 #%%
 import collections
 collections.Callable = collections.abc.Callable

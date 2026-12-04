@@ -679,69 +679,11 @@ def plot_acqui(had_reco_all, spatial_acqui, acquisition_params, all_path, name: 
             all_path.fig_spatial_path = path_spat_temp
 
     
-def plot_3D(had_reco_all, spatial_acqui, acquisition_params, all_path = None, name: str = 'had_exp_reco',
-            fov_slit_mm: float = 2.98, fov_x_mm: float = 2.27, px_spat_um: float = 1.46, Lc_colors: dict = None,
-            lambda_range: dict = None, smooth: float = 1.0, threshold: float = 0.3, gamma_spat: float = 0.5,
-            spat_bin: int = 16, z_scale: float = 4, register: bool = True, marker_size: float = 12,
-            alpha_planes: float = 0.5, save_fig: bool = True):
-    """3D views of a 3D acquisition (several positions Nz of the PI stage), rotated with the mouse.
-
-    Three figures, each with a 3D view (left, rotated with the mouse with an interactive backend : %matplotlib qt in
-    Spyder) and the projection along z (right) :
-      1. spatial arm : the images of the spatial camera at each Nz as planes in gray, and their sum ;
-      2. spectral arm : the hyperspectral cubes summed over lambda, one color per Lc (525 nm green, 611 nm red),
-         voxels above threshold, and the maximum projection along z ;
-      3. fusion : the planes of the spatial arm and the voxels of the spectral arm in the same frame (mm).
-    The cubes are placed on the images of the spatial camera by cross-correlation of the sums (register = True),
-    otherwise centered.
-
-    Parameters
-    ----------
-    had_reco_all : np.ndarray
-        (slit, x, lambda) followed by (Nz, Lc, NA), squeezed or not (live_hadamard_reco, had_exp_reco). NA : mean.
-    spatial_acqui : np.ndarray
-        images of the spatial camera (rows, cols) or (rows, cols, Nz) (spatial_reco), None : spectral figure only.
-    acquisition_params : AcquisitionParameters
-        Nz, Lc, NAverages, wavelengths_Lc.
-    all_path : optional
-        the figures are saved in all_path.overview_path : 3D_spatial.png, 3D_<name>.png, 3D_fused_<name>.png.
-    name : str
-        reconstruction in the file names : 'had_reco', 'had_exp_reco'.
-    fov_slit_mm, fov_x_mm : float
-        (mm) field of view of the cube along the slit (light-sheet propagation, rows) and along the DMD patterns (columns) :
-        2.98 and 2.27 mm (report result/spatial_sampling 03/12 ; 2.27 mm = lit columns of H_exp, x of had_exp_reco and of
-        had_reco). Pixel = field of view / number of pixels.
-    px_spat_um : float
-        (µm) pixel of the spatial camera in the sample.
-    Lc_colors : dict, optional
-        {Lc (nm) : (r, g, b)}. None : 525 nm green, 611 nm red, other Lc blue / magenta / cyan / yellow.
-    lambda_range : dict, optional
-        {Lc (nm) : (lambda_min, lambda_max)} : band summed for each Lc (nm). None : all the channels.
-    smooth : float
-        (pixels) gaussian filter of each spectral image (slit, x), 0 : none (the reconstructions are noisy).
-    threshold : float
-        voxels plotted where the normalized intensity > threshold (0 : median, 1 : 99.9 percentile of each Lc).
-    gamma_spat : float
-        gamma of the spatial images (< 1 : dim structures enhanced).
-    spat_bin : int
-        binning of the spatial images in the 3D views (2048 / 16 = 128 pixels : the rotation stays fluid).
-    z_scale : float
-        exaggeration of z in the 3D views (the Nz span ~0.3 mm for a field of view of 3 mm) : axis labels in true mm.
-    register : bool
-        cubes placed on the spatial images by cross-correlation, False : centered.
-    marker_size : float
-        size of the voxels (points^2).
-    alpha_planes : float
-        opacity of the spatial planes in the fused view.
-    save_fig : bool
-        save the figures (view at the opening) in all_path.overview_path.
-
-    Returns
-    -------
-    figs : list of the matplotlib figures.
-    """
+def _prepare_3D(had_reco_all, spatial_acqui, acquisition_params, fov_slit_mm, fov_x_mm, px_spat_um, Lc_colors,
+                lambda_range, smooth, gamma_spat, register):
+    """Common part of plot_3D : spectral images v (slit, x, Nz, Lc) in [0, 1], colors of the Lc, spatial images in [0, 1],
+    position (y0, x0) in mm of the cube on the spatial images (cross-correlation or centered)."""
     from scipy.ndimage import gaussian_filter, zoom
-    from matplotlib import cm
 
     Lc = acquisition_params.Lc
     Nz = np.atleast_1d(np.asarray(acquisition_params.Nz, dtype = float))
@@ -780,7 +722,7 @@ def plot_3D(had_reco_all, spatial_acqui, acquisition_params, all_path = None, na
         v[:, :, :, iL] = np.clip((img - bg) / (top - bg), 0, 1)
 
     # --- spatial images : (rows, cols, Nz) in [0, 1], gamma
-    spat = None
+    spat, ps = None, px_spat_um / 1000   # (mm) pixel of the spatial camera
     if spatial_acqui is not None:
         spat = np.asarray(spatial_acqui, dtype = float)
         spat = spat.reshape(spat.shape[0], spat.shape[1], -1)
@@ -789,13 +731,11 @@ def plot_3D(had_reco_all, spatial_acqui, acquisition_params, all_path = None, na
             spat = np.repeat(spat[:, :, :1], NR, axis = 2)
         lo, hi = np.percentile(spat, 1), np.percentile(spat, 99.9)
         spat = np.clip((spat - lo) / (hi - lo), 0, 1) ** gamma_spat
-        ps = px_spat_um / 1000   # (mm) pixel of the spatial camera
 
     # --- position of the cubes on the spatial images (mm) : cross-correlation of the sums, otherwise centered
     y0, x0 = 0.0, 0.0
     if spat is not None:
-        H_mm, W_mm = spat.shape[0] * ps, spat.shape[1] * ps
-        y0, x0 = (H_mm - S * py) / 2, (W_mm - X * px) / 2
+        y0, x0 = (spat.shape[0] * ps - S * py) / 2, (spat.shape[1] * ps - X * px) / 2
         if register:
             ref = zoom(spat.sum(axis = 2), (ps / py, ps / px), order = 1)   # spatial sum on the grid of the cube
             ref = ref - gaussian_filter(ref, 10)                             # background (stray light) removed
@@ -808,6 +748,214 @@ def plot_3D(had_reco_all, spatial_acqui, acquisition_params, all_path = None, na
             print('plot_3D : cube placed by cross-correlation at y = ' + str(round(dy * py, 3)) + ' mm, x = ' + str(round(dx * px, 3)) +
                   ' mm of the spatial image (centered : ' + str(round(y0, 3)) + ', ' + str(round(x0, 3)) + ' mm)')
             y0, x0 = dy * py, dx * px
+
+    lc_txt = ', '.join(str(Lc[iL][0]) + ' nm ' + {(0, 1, 0): 'green', (1, 0, 0): 'red'}.get(tuple(colors[iL]), str(tuple(colors[iL])))
+                       for iL in range(NLc))
+    return {'v': v, 'colors': colors, 'spat': spat, 'ps': ps, 'py': py, 'px': px, 'y0': y0, 'x0': x0, 'Nz': Nz, 'Lc': Lc,
+            'lc_txt': lc_txt}
+
+
+def plot_3D(had_reco_all, spatial_acqui, acquisition_params, all_path = None, name: str = 'had_exp_reco',
+            engine: str = 'plotly', z_scale: float = 2, thickness_mm: float = 0.145, register: bool = True,
+            open_browser: bool = True, save_fig: bool = True,
+            spec_fov_slit_mm: float = 2.98, spec_fov_x_mm: float = 2.27, spec_colors: dict = None, spec_lambda_range: dict = None,
+            spec_smooth: float = 1.0, spec_threshold: float = 0.15, spec_min_px: int = 3, spec_marker: float = 4,
+            spec_marker_size: float = 12,
+            spat_px_um: float = 1.46, spat_3D: bool = True, spat_threshold: float = 0.15, spat_min_px: int = 12,
+            spat_marker: float = 3, spat_crop: bool = True, spat_floor: bool = False, spat_gamma: float = 1.0,
+            spat_bin: int = None, spat_alpha: float = 0.5):
+    """3D view of a 3D acquisition (several positions Nz of the PI stage), rotated with the mouse.
+
+    The hyperspectral cubes are summed over lambda, one color per Lc (525 nm green, 611 nm red), and placed on the
+    images of the spatial camera by cross-correlation of the sums (register = True), otherwise centered.
+    Parameters spec_... : spectral arm (hyperspectral cubes) only ; spat_... : spatial arm (spatial camera) only ;
+    the others : both.
+
+    engine = 'plotly' (default) : interactive figure in the web browser, saved in all_path.overview_path/3D_<name>.html
+      (opened again with any browser, without Python). Each position Nz is a slab of points at its height, of the
+      thickness of the light sheet (thickness_mm) : the pixels
+      of the spatial camera (white) and of the cubes (green, red) above the thresholds, brightness = intensity.
+      The spatial and spectral arms are at the same x, y, z. Images of the spatial camera : the background common to all
+      the Nz (stray light) and the slow background (> 0.15 mm) are removed. Isolated pixels (noise) are removed.
+      Click on the legend to hide / show the spatial, 525 nm or 611 nm layers ; double click to show one only.
+    engine = 'matplotlib' : three figures (spatial planes at each Nz, spectral voxels, fusion) with 2D projections,
+      rotated with the mouse with %matplotlib qt, saved in png (3D_spatial.png, 3D_<name>.png, 3D_fused_<name>.png).
+
+    Parameters
+    ----------
+    had_reco_all : np.ndarray
+        (slit, x, lambda) followed by (Nz, Lc, NA), squeezed or not (live_hadamard_reco, had_exp_reco). NA : mean.
+    spatial_acqui : np.ndarray
+        images of the spatial camera (rows, cols) or (rows, cols, Nz) (spatial_reco), None : spectral arm only.
+    acquisition_params : AcquisitionParameters
+        Nz, Lc, NAverages, wavelengths_Lc.
+    all_path : optional
+        the figures are saved in all_path.overview_path.
+    name : str
+        reconstruction in the file names : 'had_reco', 'had_exp_reco'.
+    engine : str
+        'plotly' or 'matplotlib'.
+    z_scale : float
+        exaggeration of z in the 3D views (the Nz span ~0.3 mm for a field of view of 3 mm) : axis labels in true mm.
+    thickness_mm : float
+        plotly : (mm) thickness of the light sheet : each layer is a slab of this thickness centered on its Nz (145 µm
+        for a step of 150 µm : the slabs almost touch, gap of 5 µm). 0 : flat layers.
+    register : bool
+        cubes placed on the spatial images by cross-correlation, False : centered.
+    open_browser : bool
+        plotly : open the html file in the web browser.
+    save_fig : bool
+        save the figures in all_path.overview_path (plotly : html always written, in the temporary folder without all_path).
+
+    spec_fov_slit_mm, spec_fov_x_mm : float
+        (mm) field of view of the cube along the slit (light-sheet propagation, rows) and along the DMD patterns (columns) :
+        2.98 and 2.27 mm (report result/spatial_sampling 03/12). Pixel = field of view / number of pixels.
+    spec_colors : dict, optional
+        {Lc (nm) : (r, g, b)}. None : 525 nm green, 611 nm red, other Lc blue / magenta / cyan / yellow.
+    spec_lambda_range : dict, optional
+        {Lc (nm) : (lambda_min, lambda_max)} : band summed for each Lc (nm). None : all the channels.
+    spec_smooth : float
+        (pixels) gaussian filter of each spectral image (slit, x), 0 : none (the reconstructions are noisy).
+    spec_threshold : float
+        pixels of the cubes plotted above spec_threshold (normalized intensity, 0 : median, 1 : 99.9 percentile of each Lc).
+        matplotlib : 0.3 is better.
+    spec_min_px : int
+        plotly : groups of less than spec_min_px pixels of the cubes above spec_threshold (noise) are removed, in each layer.
+    spec_marker : float
+        plotly : size of the points of the cubes (screen pixels).
+    spec_marker_size : float
+        matplotlib : size of the voxels of the cubes (points^2).
+
+    spat_px_um : float
+        (µm) pixel of the spatial camera in the sample.
+    spat_3D : bool
+        plotly : layers of the spatial camera (white).
+    spat_threshold, spat_min_px, spat_marker :
+        plotly : same as spec_threshold, spec_min_px and spec_marker for the spatial camera (normalized on the 99.5 percentile).
+    spat_crop : bool
+        plotly : spatial camera inside the field of view of the cubes only.
+    spat_floor : bool
+        plotly : sum of the spatial images as the floor of the view.
+    spat_gamma : float
+        gamma of the spatial images (< 1 : dim structures enhanced).
+    spat_bin : int, optional
+        binning of the spatial images. None : 8 (plotly, 256 pixels of 12 µm), 16 (matplotlib, the rotation stays fluid).
+    spat_alpha : float
+        matplotlib : opacity of the spatial planes in the fused view.
+
+    Returns
+    -------
+    plotly : the plotly figure ; matplotlib : list of the matplotlib figures.
+    """
+    d = _prepare_3D(had_reco_all, spatial_acqui, acquisition_params, spec_fov_slit_mm, spec_fov_x_mm, spat_px_um, spec_colors,
+                    spec_lambda_range, spec_smooth, spat_gamma, register)
+    if engine == 'plotly':
+        return _plot_3D_plotly(d, all_path, name, spec_threshold, spec_min_px, spec_marker, spat_3D, spat_threshold, spat_min_px,
+                               spat_marker, spat_crop, spat_floor, 8 if spat_bin is None else spat_bin, z_scale,
+                               thickness_mm, open_browser, save_fig)
+    if engine == 'matplotlib':
+        return _plot_3D_matplotlib(d, all_path, name, spec_threshold, 16 if spat_bin is None else spat_bin, z_scale,
+                                   spec_marker_size, spat_alpha, save_fig)
+    raise ValueError("plot_3D : engine 'plotly' or 'matplotlib'")
+
+
+def _plot_3D_plotly(d, all_path, name, threshold, min_px, marker, spatial_3D, spat_threshold, spat_min_px, spat_marker,
+                    spat_crop, spatial_floor, spat_bin, z_scale, thickness_mm, open_browser, save_fig):
+    """plot_3D with plotly : one layer of points per Nz (spatial camera and each Lc), html file opened in the browser."""
+    import tempfile
+    import webbrowser
+    import plotly.graph_objects as go
+    from scipy.ndimage import gaussian_filter, label
+
+    v, colors, spat, ps, py, px, y0, x0, Nz = (d[k] for k in ('v', 'colors', 'spat', 'ps', 'py', 'px', 'y0', 'x0', 'Nz'))
+    (S, X, NR, NLc) = v.shape
+
+    def points(ys, xs, img, color, lab, thr, n_min, size, step):
+        """Pixels of img (rows, cols, Nz) above thr, in groups of n_min pixels at least, at the height of their Nz,
+        repeated every step (mm) over the thickness of the light sheet : each layer is a slab of thickness_mm."""
+        mask = img > thr
+        for k in range(mask.shape[2]):   # isolated pixels (noise) removed
+            groups, _ = label(mask[:, :, k])
+            mask[:, :, k] &= (np.bincount(groups.ravel()) >= n_min)[groups]
+        iy, ix, iz = np.nonzero(mask)
+        if len(iy) == 0:
+            print('plot_3D : nothing above threshold ' + str(thr) + ' for ' + lab)
+            return None
+        rgb = ['rgb(%d,%d,%d)' % tuple(255 * c * (0.25 + 0.75 * a) for c in color) for a in img[iy, ix, iz]]   # brightness = intensity
+        n_sub = max(int(np.ceil(thickness_mm / step)), 1)
+        dz_sub = (np.arange(n_sub) - (n_sub - 1) / 2) * thickness_mm / n_sub   # heights in the slab, centered on Nz
+        return go.Scatter3d(x = np.tile(xs[ix], n_sub).astype(np.float32), y = np.tile(ys[iy], n_sub).astype(np.float32),
+                            z = (Nz[iz][None, :] + dz_sub[:, None]).ravel().astype(np.float32),
+                            mode = 'markers', name = lab, hoverinfo = 'skip',
+                            marker = dict(size = size, color = rgb * n_sub, symbol = 'square', line = dict(width = 0)))
+
+    traces = []
+    if spat is not None:
+        b = max(int(spat_bin), 1)
+        h, w = spat.shape[0] // b * b, spat.shape[1] // b * b
+        ysp, xsp = (np.arange(h // b) + 0.5) * b * ps, (np.arange(w // b) + 0.5) * b * ps
+    if spat is not None and spatial_3D:   # spatial camera : one layer per Nz
+        small = spat[:h, :w].reshape(h // b, b, w // b, b, NR).mean(axis = (1, 3))   # (rows, cols, Nz)
+        if NR > 1:
+            small = small - small.min(axis = 2, keepdims = True)   # background common to all the Nz (stray light) removed
+        small = small - gaussian_filter(small, sigma = (0.15 / (b * ps), 0.15 / (b * ps), 0))   # slow background removed
+        if spat_crop:   # field of view of the cubes only
+            small[(ysp < y0) | (ysp > y0 + S * py)] = 0
+            small[:, (xsp < x0) | (xsp > x0 + X * px)] = 0
+        bg, top = np.median(small), np.percentile(small, 99.5)
+        tr = points(ysp, xsp, np.clip((small - bg) / (top - bg), 0, 1), (1, 1, 1), 'spatial', spat_threshold, spat_min_px, spat_marker,
+                    b * ps)
+        if tr is not None:
+            traces.append(tr)
+    ys, xs = y0 + (np.arange(S) + 0.5) * py, x0 + (np.arange(X) + 0.5) * px
+    for iL in range(NLc):   # cubes : one color per Lc
+        tr = points(ys, xs, v[..., iL], colors[iL], str(d['Lc'][iL][0]) + ' nm', threshold, min_px, marker, min(py, px))
+        if tr is not None:
+            traces.append(tr)
+
+    dz = max(np.ptp(Nz), 0.1) * 0.25
+    z_range = [Nz.min() - thickness_mm / 2 - dz / 2, Nz.max() + thickness_mm / 2 + dz / 2]
+    if spat is not None and spatial_floor:   # sum of the spatial images as the floor
+        img = spat[:h, :w].sum(axis = 2).reshape(h // b, b, w // b, b).mean(axis = (1, 3))
+        traces.append(go.Surface(x = xsp, y = ysp, z = np.full(img.shape, z_range[0] + 0.2 * dz), surfacecolor = img / img.max(),
+                                 colorscale = 'gray', cmin = 0, cmax = 1, showscale = False, opacity = 1, name = 'spatial (sum)',
+                                 showlegend = True, lighting = dict(ambient = 1, diffuse = 0, specular = 0), hoverinfo = 'skip'))
+    if spat is not None:   # field of view of the spatial camera
+        x_range, y_range = [0, spat.shape[1] * ps], [spat.shape[0] * ps, 0]
+    else:
+        x_range, y_range = [x0, x0 + X * px], [y0 + S * py, y0]
+
+    scale = max(abs(x_range[1] - x_range[0]), abs(y_range[1] - y_range[0]))
+    fig = go.Figure(traces)
+    fig.update_layout(title = name + ' summed over lambda : ' + d['lc_txt'] + ', spatial camera white (z x ' + str(z_scale) + ')',
+                      template = 'plotly_dark', paper_bgcolor = 'black', legend = dict(itemsizing = 'constant'),
+                      margin = dict(l = 0, r = 0, t = 40, b = 0),
+                      scene = dict(xaxis = dict(title = 'x (mm)', range = x_range, backgroundcolor = 'black'),
+                                   yaxis = dict(title = 'y : propagation (mm)', range = y_range, backgroundcolor = 'black'),
+                                   zaxis = dict(title = 'Nz (mm)', range = z_range, tickvals = list(Nz), backgroundcolor = 'black'),
+                                   aspectmode = 'manual',
+                                   aspectratio = dict(x = abs(x_range[1] - x_range[0]) / scale, y = abs(y_range[1] - y_range[0]) / scale,
+                                                      z = (z_range[1] - z_range[0]) * z_scale / scale),
+                                   camera = dict(eye = dict(x = 0.4, y = 0.9, z = 1.3))))
+
+    if save_fig and all_path is not None:
+        html = os.path.join(all_path.overview_path, '3D_' + name + '.html')
+    else:
+        html = os.path.join(tempfile.gettempdir(), '3D_' + name + '.html')
+    fig.write_html(html, include_plotlyjs = True)   # plotly.js in the file : opened without internet
+    print('plot_3D : ' + html)
+    if open_browser:
+        webbrowser.open('file:///' + os.path.abspath(html).replace('\\', '/'))
+    return fig
+
+
+def _plot_3D_matplotlib(d, all_path, name, threshold, spat_bin, z_scale, marker_size, alpha_planes, save_fig):
+    """plot_3D with matplotlib : spatial planes, spectral voxels, fusion, with 2D projections."""
+    from matplotlib import cm
+
+    v, colors, spat, ps, py, px, y0, x0, Nz = (d[k] for k in ('v', 'colors', 'spat', 'ps', 'py', 'px', 'y0', 'x0', 'Nz'))
+    (S, X, NR, NLc) = v.shape
+    lc_txt = d['lc_txt']
 
     # --- voxels of the spectral arm : color = sum of the colors of the Lc weighted by v, alpha = max of v
     ys, xs = y0 + (np.arange(S) + 0.5) * py, x0 + (np.arange(X) + 0.5) * px
@@ -851,16 +999,14 @@ def plot_3D(had_reco_all, spatial_acqui, acquisition_params, all_path = None, na
     def voxels(ax):
         ax.scatter(xs[ix], ys[iy], Nz[iz], c = rgba, s = marker_size, marker = 's', linewidths = 0, depthshade = False, zorder = 2)
 
-    lc_txt = ', '.join(str(Lc[iL][0]) + ' nm ' + {(0, 1, 0): 'green', (1, 0, 0): 'red'}.get(tuple(colors[iL]), str(tuple(colors[iL])))
-                       for iL in range(NLc))
     figs, files = [], []
     if spat is not None:   # 1. spatial arm
+        total = spat.sum(axis = 2)
         fig = plt.figure(figsize = (14, 7))
         ax = axes_3D(fig, 'spatial arm : images at each Nz')
         planes(ax, 1)
         limits(ax)
         ax2 = fig.add_subplot(1, 2, 2)
-        total = spat.sum(axis = 2)
         ax2.imshow(total / total.max(), cmap = 'gray', extent = (0, spat.shape[1] * ps, spat.shape[0] * ps, 0))
         ax2.set_title('sum of the ' + str(NR) + ' spatial images')
         ax2.set_xlabel('x (mm)')
@@ -907,6 +1053,137 @@ def plot_3D(had_reco_all, spatial_acqui, acquisition_params, all_path = None, na
         print('plot_3D : inline backend, the 3D views cannot be rotated : run %matplotlib qt before (%matplotlib inline to come back)')
     plt.show()
     return figs
+
+
+def plot_fusion_2D(had_reco_all, spatial_acqui, acquisition_params, all_path = None, name: str = 'had_exp_reco',
+                   register: bool = True, n_cols: int = 4, open_browser: bool = True, save_fig: bool = True,
+                   spec_fov_slit_mm: float = 2.98, spec_fov_x_mm: float = 2.27, spec_colors: dict = None,
+                   spec_lambda_range: dict = None, spec_smooth: float = 1.0, spec_threshold: float = 0.1,
+                   spec_opacity: float = 0.9, spat_px_um: float = 1.46, spat_gamma: float = 0.5, spat_bin: int = 4):
+    """2D fusion of the spatial and spectral arms, each layer shown / hidden with a click on the legend.
+
+    Interactive figure in the web browser (plotly), saved in all_path.overview_path/fusion_2D_<name>.html (opened again
+    with any browser, without Python). One panel per position Nz and one panel of the projection over all the Nz
+    (first panel) : image of the spatial camera in gray (sum of the Nz for the projection), and over it the hyperspectral
+    cubes summed over lambda, one color per Lc (525 nm green, 611 nm red ; maximum over the Nz for the projection),
+    transparent below spec_threshold and more and more opaque with the intensity.
+    The cubes are placed on the images of the spatial camera by cross-correlation of the sums (register = True),
+    otherwise centered. Click on 'spatial', '525 nm' or '611 nm' in the legend to hide / show the layer in all the
+    panels ; double click to show one only. Zoom (drag a box) : the same zone in all the panels ; double click to reset.
+    Parameters spec_... : spectral arm (hyperspectral cubes) only ; spat_... : spatial arm (spatial camera) only ;
+    the others : both.
+
+    Parameters
+    ----------
+    had_reco_all : np.ndarray
+        (slit, x, lambda) followed by (Nz, Lc, NA), squeezed or not (live_hadamard_reco, had_exp_reco). NA : mean.
+    spatial_acqui : np.ndarray
+        images of the spatial camera (rows, cols) or (rows, cols, Nz) (spatial_reco), None : spectral arm only.
+    acquisition_params : AcquisitionParameters
+        Nz, Lc, NAverages, wavelengths_Lc.
+    all_path : optional
+        the figure is saved in all_path.overview_path.
+    name : str
+        reconstruction in the file name : 'had_reco', 'had_exp_reco'.
+    register : bool
+        cubes placed on the spatial images by cross-correlation, False : centered.
+    n_cols : int
+        number of panels per row.
+    open_browser : bool
+        open the html file in the web browser.
+    save_fig : bool
+        save the figure in all_path.overview_path (html always written, in the temporary folder without all_path).
+
+    spec_fov_slit_mm, spec_fov_x_mm : float
+        (mm) field of view of the cube along the slit (light-sheet propagation, rows) and along the DMD patterns (columns) :
+        2.98 and 2.27 mm (report result/spatial_sampling 03/12). Pixel = field of view / number of pixels.
+    spec_colors : dict, optional
+        {Lc (nm) : (r, g, b)}. None : 525 nm green, 611 nm red, other Lc blue / magenta / cyan / yellow.
+    spec_lambda_range : dict, optional
+        {Lc (nm) : (lambda_min, lambda_max)} : band summed for each Lc (nm). None : all the channels.
+    spec_smooth : float
+        (pixels) gaussian filter of each spectral image (slit, x), 0 : none (the reconstructions are noisy).
+    spec_threshold : float
+        transparent below spec_threshold (normalized intensity, 0 : median, 1 : 99.9 percentile of each Lc) : higher = less noise.
+    spec_opacity : float
+        opacity of the cubes at the maximum intensity.
+
+    spat_px_um : float
+        (µm) pixel of the spatial camera in the sample.
+    spat_gamma : float
+        gamma of the spatial images (< 1 : dim structures enhanced).
+    spat_bin : int
+        binning of the spatial images (2048 / 4 = 512 pixels of 6 µm).
+
+    Returns
+    -------
+    fig : the plotly figure.
+    """
+    import tempfile
+    import webbrowser
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+
+    d = _prepare_3D(had_reco_all, spatial_acqui, acquisition_params, spec_fov_slit_mm, spec_fov_x_mm, spat_px_um, spec_colors,
+                    spec_lambda_range, spec_smooth, spat_gamma, register)
+    v, colors, spat, ps, py, px, y0, x0, Nz = (d[k] for k in ('v', 'colors', 'spat', 'ps', 'py', 'px', 'y0', 'x0', 'Nz'))
+    (S, X, NR, NLc) = v.shape
+
+    # --- panels : projection over the Nz, then each Nz
+    titles = ['projection of the ' + str(NR) + ' Nz'] * (NR > 1) + ['Nz = ' + Nz_str(z) + ' mm' for z in Nz]
+    spec_imgs = [v.max(axis = 2)] * (NR > 1) + [v[:, :, k] for k in range(NR)]   # (slit, x, Lc)
+    n_pan = len(titles)
+    n_cols = max(min(n_cols, n_pan), 1)
+    n_rows = int(np.ceil(n_pan / n_cols))
+    fig = make_subplots(rows = n_rows, cols = n_cols, subplot_titles = titles, shared_xaxes = 'all', shared_yaxes = 'all',
+                        horizontal_spacing = 0.02, vertical_spacing = 0.06)
+
+    if spat is not None:
+        b = max(int(spat_bin), 1)
+        h, w = spat.shape[0] // b * b, spat.shape[1] // b * b
+        small = spat[:h, :w].reshape(h // b, b, w // b, b, NR).mean(axis = (1, 3))   # (rows, cols, Nz) in [0, 1]
+        total = small.sum(axis = 2)
+        spat_imgs = [total / total.max()] * (NR > 1) + [small[:, :, k] for k in range(NR)]
+        ysp, xsp = (np.arange(h // b) + 0.5) * b * ps, (np.arange(w // b) + 0.5) * b * ps
+        x_range, y_range = [0, w * ps], [h * ps, 0]
+    else:
+        x_range, y_range = [x0, x0 + X * px], [y0 + S * py, y0]
+    ys, xs = y0 + (np.arange(S) + 0.5) * py, x0 + (np.arange(X) + 0.5) * px
+    thr = float(np.clip(spec_threshold, 0, 0.99))
+
+    for p in range(n_pan):
+        row, col = p // n_cols + 1, p % n_cols + 1
+        if spat is not None:
+            fig.add_trace(go.Heatmap(x = xsp, y = ysp, z = spat_imgs[p].astype(np.float32), colorscale = 'gray', zmin = 0, zmax = 1,
+                                     showscale = False, name = 'spatial', legendgroup = 'spatial', showlegend = (p == 0),
+                                     hovertemplate = 'x %{x:.3f} mm, y %{y:.3f} mm<extra>spatial</extra>'), row = row, col = col)
+        for iL in range(NLc):
+            r, g, bl = (int(255 * c) for c in colors[iL])
+            lab = str(d['Lc'][iL][0]) + ' nm'
+            scale = [[0, 'rgba(%d,%d,%d,0)' % (r, g, bl)], [thr, 'rgba(%d,%d,%d,0)' % (r, g, bl)],
+                     [1, 'rgba(%d,%d,%d,%.2f)' % (r, g, bl, spec_opacity)]]   # transparent below spec_threshold
+            fig.add_trace(go.Heatmap(x = xs, y = ys, z = spec_imgs[p][:, :, iL].astype(np.float32), colorscale = scale, zmin = 0, zmax = 1,
+                                     showscale = False, name = lab, legendgroup = lab, showlegend = (p == 0),
+                                     hovertemplate = 'x %{x:.3f} mm, y %{y:.3f} mm, %{z:.2f}<extra>' + lab + '</extra>'),
+                          row = row, col = col)
+
+    fig.update_xaxes(range = x_range, title_text = 'x (mm)', showgrid = False, zeroline = False)
+    fig.update_yaxes(range = y_range, showgrid = False, zeroline = False, scaleanchor = 'x', scaleratio = 1)
+    fig.update_yaxes(title_text = 'y : propagation (mm)', col = 1)
+    fig.update_layout(title = name + ' summed over lambda : ' + d['lc_txt'] + ', spatial camera gray (click on the legend to show / hide)',
+                      template = 'plotly_dark', paper_bgcolor = 'black', plot_bgcolor = 'black',
+                      legend = dict(orientation = 'h', yanchor = 'bottom', y = 1.04, xanchor = 'right', x = 1, itemsizing = 'constant'),
+                      height = 120 + 430 * n_rows, width = 60 + 400 * n_cols, margin = dict(l = 60, r = 20, t = 100, b = 50))
+
+    if save_fig and all_path is not None:
+        html = os.path.join(all_path.overview_path, 'fusion_2D_' + name + '.html')
+    else:
+        html = os.path.join(tempfile.gettempdir(), 'fusion_2D_' + name + '.html')
+    fig.write_html(html, include_plotlyjs = True)   # plotly.js in the file : opened without internet
+    print('plot_fusion_2D : ' + html)
+    if open_browser:
+        webbrowser.open('file:///' + os.path.abspath(html).replace('\\', '/'))
+    return fig
 
 
 def extract_ROI_coord(DMD_params, acquisition_parameters, all_path, data_folder_name: str, 
