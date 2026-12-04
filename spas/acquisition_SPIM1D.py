@@ -920,7 +920,34 @@ def keep_system_awake(func):
     return wrapper
 
 
+def lasers_off_at_the_end(func):
+    """Decorator of acquire : all the lasers of the combiner are switched OFF at the end of the acquisition,
+    also if it is stopped by an error or interrupted, when the argument combi is given and lasers_off is True."""
+    import functools
+    import inspect
+
+    signature = inspect.signature(func)
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        arguments = signature.bind(*args, **kwargs)
+        arguments.apply_defaults()
+        try:
+            return func(*args, **kwargs)
+        finally:
+            combi = arguments.arguments.get('combi')
+            if combi is not None and arguments.arguments.get('lasers_off', True):
+                try:
+                    combi.all_off()
+                    print('end of the acquisition : all the lasers are OFF')
+                except Exception as e:
+                    print('!!!!! Warning, the lasers were not switched OFF at the end of the acquisition (' + str(e) + ') !!!!!')
+
+    return wrapper
+
+
 @keep_system_awake
+@lasers_off_at_the_end
 def acquire(DMD: ALP4,
             DMD_params,
             cam_spat: AndorCam,
@@ -941,7 +968,8 @@ def acquire(DMD: ALP4,
             laser_switch: dict = {511: {473: 'ON', 561: 'OFF'}, 611: {473: 'OFF', 561: 'ON'}},
             laser_wait_s: float = 120,
             skip_existing: bool = False,
-            spatial_lasers: dict = None):
+            spatial_lasers: dict = None,
+            lasers_off: bool = True):
     """
     
 
@@ -994,6 +1022,9 @@ def acquire(DMD: ALP4,
     spatial_lasers: dict.
         {laser (nm): 'ON' or 'OFF'} : lasers switched before the spatial acquisitions done after the spectral ones
         (only if combi is given), followed by laser_wait_s. None (default) : the lasers are left as they are.
+    lasers_off: bool.
+        True (default) : all the lasers of the combiner are switched OFF at the end of the acquisition, also after
+        an error or an interruption (only if combi is given). False : the lasers are left as they are.
 
     Returns
     -------
