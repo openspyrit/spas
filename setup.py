@@ -19,6 +19,7 @@ setup(
         'cycler',
         'kiwisolver',
         'matplotlib', #==3.7.5
+        'plotly',   # visualization_SPIM1D : plot_fusion_2D and plot_3D (interactive html figures)
         'numpy',
         # 'msl-equipment @ git+https://github.com/MSLNZ/msl-equipment.git',
         'Pillow',
