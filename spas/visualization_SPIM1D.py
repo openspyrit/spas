@@ -14,7 +14,7 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 from spas.plot_spec_to_rgb_image import plot_spec_to_rgb_image
 from spas.noise import noiseClass
 # from spas.DMD_module import DMDParameters 
-from spas.acquisition_SPIM1D import read_metadata
+from spas.acquisition_SPIM1D import read_metadata, Nz_str
 import time
 from scipy import signal
 
@@ -407,17 +407,22 @@ def plot_color(F: np.ndarray, wavelengths: np.ndarray, filename: str = None,
     # plt.show()
 
 
-def plot_reco_without_NN(acquisition_parameters, GT, all_path, overwrite = True, iLc: int = 0):
+def plot_reco_without_NN(acquisition_parameters, GT, all_path, overwrite = True, iLc: int = 0,
+                         name: str = 'had_reco', save_npz: bool = True):
+    """Figures of one hyperspectral cube GT (slit, x, lambda) : BIN, SLICE, GRAY, RGB images and SPECTRA plot,
+    saved as all_path.fig_had_reco_path + '_<type>_' + name + '.png'.
+
+    name : str
+        end of the file names, to distinguish the reconstructions ('had_reco', 'had_exp_reco', ...).
+    save_npz : bool
+        save GT in <data folder>/<name>.npz if this file does not exist.
+    """
     wavelengths = acquisition_parameters.wavelengths_Lc(iLc)   # wavelength vector of the central wavelength Lc[iLc]
     
-    had_reco_path = all_path.had_reco_path
+    had_reco_path = os.path.join(os.path.dirname(all_path.had_reco_path), name + '.npz')
     fig_had_reco_path = all_path.fig_had_reco_path
     
-    # GT = np.rot90(GT, 2)
-    
-    save_fig = False
-    
-    if not os.path.exists(had_reco_path):
+    if save_npz and not os.path.exists(had_reco_path):
         np.savez_compressed(had_reco_path, GT)
         
     size_x = GT.shape[0]
@@ -435,7 +440,7 @@ def plot_reco_without_NN(acquisition_parameters, GT, all_path, overwrite = True,
     # plt.figure()
     plot_color(F_bin_flip, wavelengths_bin)
     if overwrite == True:
-        plt.savefig(fig_had_reco_path + '_BIN_IMAGE_had_reco.png')
+        plt.savefig(fig_had_reco_path + '_BIN_IMAGE_' + name + '.png')
         print('save image')
     plt.show()
 
@@ -443,7 +448,7 @@ def plot_reco_without_NN(acquisition_parameters, GT, all_path, overwrite = True,
     # plt.figure()
     plot_color(F_bin_1px_flip, wavelengths_bin)
     if overwrite == True:
-        plt.savefig(fig_had_reco_path + '_SLICE_IMAGE_had_reco.png')
+        plt.savefig(fig_had_reco_path + '_SLICE_IMAGE_' + name + '.png')
     plt.show()
 
     ############### spatial view, wavelength sum #############
@@ -451,7 +456,7 @@ def plot_reco_without_NN(acquisition_parameters, GT, all_path, overwrite = True,
     plt.imshow(np.mean(GT[:,:,33:-33], axis=2))#[:,:,193:877] #(540-625 nm)
     plt.title('Sum of all wavelengths')
     if overwrite == True:
-        plt.savefig(fig_had_reco_path + '_GRAY_IMAGE_had_reco.png')
+        plt.savefig(fig_had_reco_path + '_GRAY_IMAGE_' + name + '.png')
     plt.show()
 
     ####################### RGB view ########################
@@ -463,7 +468,7 @@ def plot_reco_without_NN(acquisition_parameters, GT, all_path, overwrite = True,
     # plt.xlabel('X (mm)')
     # plt.ylabel('Y (mm)')
     if overwrite == True:
-        plt.savefig(fig_had_reco_path + '_RGB_IMAGE_had_reco.png')
+        plt.savefig(fig_had_reco_path + '_RGB_IMAGE_' + name + '.png')
     plt.show()
     ####################### spectral view ###################
     GT50 = GT[round(size_x/4):round(size_x*3/4), round(size_y/4):round(size_y*3/4), :]
@@ -477,7 +482,7 @@ def plot_reco_without_NN(acquisition_parameters, GT, all_path, overwrite = True,
     plt.legend(['25%', '50%', '100%'])
     plt.xlabel(r'$\lambda$ (nm)')
     if overwrite == True:
-        plt.savefig(fig_had_reco_path + '_SPECTRA_PLOT_had_reco.png')
+        plt.savefig(fig_had_reco_path + '_SPECTRA_PLOT_' + name + '.png')
     plt.show()
 
 
@@ -595,56 +600,83 @@ def plot_spatial_acqui(acquisition_parameters, spatial_acqui, all_path, med_filt
     
     
 
-def plot_acqui(had_reco_all, spatial_acqui, acquisition_params, all_path):
-    """
-    """
+def plot_acqui(had_reco_all, spatial_acqui, acquisition_params, all_path, name: str = 'had_reco',
+               iNR: int = 0, iLc: int = 0, plot_spatial: bool = True, save_npz: bool = True):
+    """Figures of all the reconstructed acquisitions (plot_reco_without_NN) and of the spatial arm, in the overview folder.
 
+    Parameters
+    ----------
+    had_reco_all : np.ndarray
+        (slit, x, lambda) followed by the dimensions (Nz, Lc, NA) of the acquisition, of size 1 or removed (np.squeeze),
+        as returned by live_hadamard_reco : (slit, x, lambda), (..., Nz), (..., Lc), (..., Nz, Lc), (..., Nz, Lc, NA).
+        A single cube of an acquisition with several Nz / Lc (had_exp_reco) is the acquisition (Nz[iNR], Lc[iLc]).
+    spatial_acqui : np.ndarray
+        images of the spatial arm (rows, cols) or (rows, cols, Nz) (spatial_reco), None : no spatial figure.
+    name : str
+        end of the file names : 'had_reco', 'had_exp_reco', ... (the figures of another reconstruction are not overwritten).
+    iNR, iLc : int
+        index of Nz and Lc of had_reco_all when it is a single cube (or the cubes of one Lc / one Nz only).
+    plot_spatial : bool
+        plot the images of the spatial arm.
+    save_npz : bool
+        save had_reco_all (all the dimensions) in <data folder>/<name>.npz if this file does not exist.
+
+    The figures are named spectral_<type>_<name>.png for a single acquisition (one Nz, one Lc), else
+    spectral_Ny_<Nz>mm_Lc_<Lc>nm[_NA_<k>]_<type>_<name>.png, and spatial_arm_[Ny_<Nz>mm_]view.png.
+    """
     Lc = acquisition_params.Lc
-    Nz = acquisition_params.Nz
-    
+    Nz = np.atleast_1d(acquisition_params.Nz)
+    NR, NLc, NA = len(Nz), len(Lc), max(int(acquisition_params.NAverages or 1), 1)
+
+    cube = np.asarray(had_reco_all)
+    (S, X, L) = cube.shape[:3]
+    n_cubes = cube.size // (S * X * L)
+    # dimensions of the cube -> (slit, x, lambda, Nz, Lc, NA) : the squeezed dimensions are of size 1, the order is kept
+    if n_cubes == NR * NLc * NA:
+        (list_NR, list_Lc, n_NA) = (range(NR), range(NLc), NA)
+    elif n_cubes == NR * NLc:
+        (list_NR, list_Lc, n_NA) = (range(NR), range(NLc), 1)
+    elif n_cubes == NR:
+        (list_NR, list_Lc, n_NA) = (range(NR), [iLc], 1)
+    elif n_cubes == NLc:
+        (list_NR, list_Lc, n_NA) = ([iNR], range(NLc), 1)
+    elif n_cubes == 1:
+        (list_NR, list_Lc, n_NA) = ([iNR], [iLc], 1)
+    else:
+        raise ValueError('plot_acqui : had_reco_all ' + str(cube.shape) + ' does not match Nz (' + str(NR) + '), Lc (' +
+                         str(NLc) + ') and NA (' + str(NA) + ')')
+    cube = cube.reshape(S, X, L, len(list_NR), len(list_Lc), n_NA)
+
+    if save_npz:
+        npz_path = os.path.join(os.path.dirname(all_path.had_reco_path), name + '.npz')
+        if not os.path.exists(npz_path):
+            np.savez_compressed(npz_path, np.asarray(had_reco_all, dtype = np.float32))
+
     path_spec_temp = all_path.fig_had_reco_path
-    path_spat_temp = all_path.fig_spatial_path
-    if len(had_reco_all.shape) == 3:
-        plot_reco_without_NN(acquisition_params, had_reco_all, all_path)
-        plot_spatial_acqui(acquisition_params, spatial_acqui, all_path)
-    elif len(had_reco_all.shape) == 4:
-        if len(Nz) > 1:
-            for iNR in range(len(Nz)):
-                ### spectral ###
-                add_info_path = '_Ny_' + str(Nz[iNR]) + 'mm_Lc_' + str(Lc[0][0]) + '_'
-                all_path.fig_had_reco_path = path_spec_temp + add_info_path                
-                plot_reco_without_NN(acquisition_params, np.squeeze(had_reco_all[:, :, :, iNR]), all_path)
-                all_path.fig_had_reco_path = path_spec_temp
-                ### spatial ###
-                add_info_path = '_Ny_' + str(Nz[iNR]) + '_'
-                all_path.fig_spatial_path = path_spat_temp + add_info_path
-                plot_spatial_acqui(acquisition_params, np.squeeze(spatial_acqui[:, :, iNR]), all_path)
-                all_path.fig_spatial_path = path_spat_temp
-        elif len(Lc) > 1:
-            for iLc in range(len(Lc)):
-                ### spectral ###
-                add_info_path = '_Ny_' + str(Nz[0]) + 'mm_Lc_' + str(Lc[iLc][0]) + '_'
-                all_path.fig_had_reco_path = path_spec_temp + add_info_path                
-                plot_reco_without_NN(acquisition_params, np.squeeze(had_reco_all[:, :, :, 0, iLc]), all_path, iLc = iLc)
-                all_path.fig_had_reco_path = path_spec_temp
-                ### spatial ###
-                if iLc == 0:
-                    add_info_path = '_Ny_' + str(Nz[0]) + 'mm_'
-                    all_path.fig_spatial_path = path_spat_temp + add_info_path
-                    plot_spatial_acqui(acquisition_params, np.squeeze(spatial_acqui[:, :, iLc]), all_path)
-                    all_path.fig_spatial_path = path_spat_temp
-    elif len(had_reco_all.shape) == 5:
-        for iNR in range(len(Nz)):
-            for iLc in range(len(Lc)):
-                add_info_path = '_Ny_' + str(Nz[iNR]) + 'mm_Lc_' + str(Lc[iLc][0]) + '_'
-                all_path.fig_had_reco_path = path_spec_temp + add_info_path                
-                plot_reco_without_NN(acquisition_params, np.squeeze(had_reco_all[:, :, :, iNR, iLc]), all_path, iLc = iLc)
-                all_path.fig_had_reco_path = path_spec_temp
-                if iLc == 0:
-                    add_info_path = '_Ny_' + str(Nz[iNR]) + 'mm_'
-                    all_path.fig_spatial_path = path_spat_temp + add_info_path
-                    plot_spatial_acqui(acquisition_params, np.squeeze(spatial_acqui[:, :, iNR]), all_path)
-                    all_path.fig_spatial_path = path_spat_temp
+    single = (NR == 1 and NLc == 1 and n_NA == 1)
+    try:
+        for (k, iR) in enumerate(list_NR):
+            for (l, iL) in enumerate(list_Lc):
+                for iA in range(n_NA):
+                    add_info_path = '' if single else ('_Ny_' + Nz_str(Nz[iR]) + 'mm_Lc_' + str(Lc[iL][0]) + 'nm' +
+                                                       ('_NA_' + str(iA) if n_NA > 1 else ''))
+                    all_path.fig_had_reco_path = path_spec_temp + add_info_path
+                    plot_reco_without_NN(acquisition_params, cube[:, :, :, k, l, iA], all_path, iLc = iL,
+                                         name = name, save_npz = False)
+    finally:
+        all_path.fig_had_reco_path = path_spec_temp
+
+    if plot_spatial and spatial_acqui is not None:
+        path_spat_temp = all_path.fig_spatial_path
+        spat = np.asarray(spatial_acqui)
+        spat = spat.reshape(spat.shape[0], spat.shape[1], -1)   # (rows, cols, Nz)
+        list_spat = range(NR) if spat.shape[2] == NR else [iNR] * spat.shape[2]
+        try:
+            for (k, iR) in enumerate(list_spat):
+                all_path.fig_spatial_path = path_spat_temp + ('' if NR == 1 else '_Ny_' + Nz_str(Nz[iR]) + 'mm')
+                plot_spatial_acqui(acquisition_params, spat[:, :, k], all_path)
+        finally:
+            all_path.fig_spatial_path = path_spat_temp
 
     
 def extract_ROI_coord(DMD_params, acquisition_parameters, all_path, data_folder_name: str, 

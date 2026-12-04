@@ -251,7 +251,8 @@ had_exp_reco_all = had_exp_reco(raw_data, acquisition_params, combi_params, all_
                                 med_filt       = True,   # median filter 3x3 on each image of the spectral camera before the reconstruction
                                 save_fig       = True)
 #%% Plot Spatial and had reconstruction
-plot_acqui(had_exp_reco_all, spatial_acqui, acquisition_params, all_path)#, med_filt = True)
+plot_acqui(had_exp_reco_all, spatial_acqui, acquisition_params, all_path, name = 'had_exp_reco',   # figures ..._had_exp_reco.png : the had_reco figures are not overwritten
+           iNR = 0, iLc = 0, plot_spatial = False)   # iLc = iLc_reco of had_exp_reco (first position Nz[0] only)
 #%%
 import collections
 collections.Callable = collections.abc.Callable

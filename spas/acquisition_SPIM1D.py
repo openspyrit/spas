@@ -360,8 +360,7 @@ class AcquisitionParameters:
         readable_dict['Lc'] = _hard_coded_conversion_for_list(
             readable_dict['Lc'])
         
-        readable_dict['Nz'] = _hard_coded_conversion(
-            readable_dict['Nz'])
+        readable_dict['Nz'] = '[' + ', '.join(Nz_str(value) for value in np.atleast_1d(readable_dict['Nz'])) + ']'   # 3 decimals, as in the file names
 
         return readable_dict
 
@@ -594,9 +593,41 @@ def popup():
 
    
 def raw_file_name(arm: str, acquisition_params, NR: int, iLc: int, NA: int) -> str:
-    """Name (without the extension .npz) of the raw data file of one acquisition in all_path.raw_data_path."""
-    return (arm + '_Ny_' + str(acquisition_params.Nz[NR]) + 'mm_Gr_' + str(acquisition_params.Lc[iLc][1]) +
+    """Name (without the extension .npz) of the raw data file of one acquisition in all_path.raw_data_path.
+    The position Nz is rounded to 3 decimals (Nz_str)."""
+    return (arm + '_Ny_' + Nz_str(np.atleast_1d(acquisition_params.Nz)[NR]) + 'mm_Gr_' + str(acquisition_params.Lc[iLc][1]) +
             '_Lc_' + str(acquisition_params.Lc[iLc][0]) + 'nm_NA_' + str(NA))
+
+
+def find_raw_file(raw_data_path: str, arm: str, acquisition_params, NR: int, iLc: int, NA: int):
+    """Path of the raw data file of one acquisition, None if it does not exist.
+
+    The name with Nz rounded to 3 decimals is searched first. The older acquisitions were saved with the
+    full value of Nz (7.199999999999999, 7.2502631) while metadata.json has it rounded : the file of the same
+    arm, Lc and NA whose Nz is within 1 µm (or 0.1 µm of the 4-decimal rounding) is then used.
+    """
+    import glob, re
+    path = raw_data_path + '/' + raw_file_name(arm, acquisition_params, NR, iLc, NA) + '.npz'
+    if os.path.exists(path):
+        return path
+    Nz = float(np.atleast_1d(acquisition_params.Nz)[NR])
+    (Lc, grating) = (float(acquisition_params.Lc[iLc][0]), int(acquisition_params.Lc[iLc][1]))
+    candidates = []
+    for f in glob.glob(glob.escape(raw_data_path) + '/' + arm + '_Ny_*.npz'):
+        # older names : Lc can also be written as a float (Lc_525.0nm)
+        m = re.match(re.escape(arm) + r'_Ny_([0-9.]+)mm_Gr_([0-9]+)_Lc_([0-9.]+)nm_NA_([0-9]+)\.npz$', os.path.basename(f))
+        try:
+            if m and int(m.group(2)) == grating and abs(float(m.group(3)) - Lc) < 1e-6 and int(m.group(4)) == NA:
+                candidates.append((abs(float(m.group(1)) - Nz), f))
+        except ValueError:
+            pass
+    candidates = [c for c in candidates if c[0] < 6e-4]
+    return min(candidates)[1] if candidates else None
+
+
+def Nz_str(Nz: float) -> str:
+    """Position Nz (mm) rounded to 3 decimals (1 µm) for the file names and metadata.json : 7.199999999999999 -> '7.2'."""
+    return str(round(float(Nz), 3))
 
 
 def runCam_thread(cam,acquisition_params, DMD_params, all_path, NR: int = 0, iLc: int = 0, NA: int = 0, first_acqui: bool = True, verbose: bool = False): 
@@ -921,8 +952,7 @@ def acquire(DMD: ALP4,
         """Path of the spectral raw data file already acquired, None if it must be acquired."""
         if not skip_existing or acquisition_arm != 'spectral':
             return None
-        path = all_path.raw_data_path + '/' + raw_file_name('spectral', acquisition_params, iNR, iLc, NA) + '.npz'
-        return path if os.path.exists(path) else None
+        return find_raw_file(all_path.raw_data_path, 'spectral', acquisition_params, iNR, iLc, NA)
 
     def store(raw_data, iNR, iLc, NA):
         """Store the frames of one acquisition in raw_data_arr (allocated at the first one)."""

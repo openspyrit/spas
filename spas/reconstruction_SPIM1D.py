@@ -119,12 +119,11 @@ def spatial_reco(acquisition_params, all_path):
         for iLc in range(NLc):
             for iNR in range(NR): 
                 # for iNp in range(Npatterns):
-                try:
-                    file_name = arm + '_Ny_' + str(acquisition_params.Nz[iNR]) + 'mm_Gr_' + str(acquisition_params.Lc[iLc][1]) + '_Lc_' + str(acquisition_params.Lc[iLc][0]) + 'nm_NA_' + str(iNA)
-                except:
-                    file_name = arm + '_Ny_' + str(acquisition_params.Nz) + 'mm_Gr_' + str(acquisition_params.Lc[iLc][1]) + '_Lc_' + str(acquisition_params.Lc[iLc][0]) + 'nm_NA_' + str(iNA)
-                    
-                path_name = all_path.raw_data_path + '/' + file_name + '.npz'
+                # Nz rounded to 3 decimals in the file name, or the full value for the older acquisitions
+                from spas.acquisition_SPIM1D import find_raw_file, raw_file_name
+                path_name = find_raw_file(all_path.raw_data_path, arm, acquisition_params, iNR, iLc, iNA)
+                if path_name is None:
+                    raise FileNotFoundError(all_path.raw_data_path + '/' + raw_file_name(arm, acquisition_params, iNR, iLc, iNA) + '.npz')
                 raw_data_file = np.load(path_name)
                 raw_data = raw_data_file['arr_0']
                 raw_data_file.close()
