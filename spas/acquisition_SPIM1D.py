@@ -156,7 +156,10 @@ class AcquisitionParameters:
     receive_last_trig_spec:Optional[bool] = field(default=False, repr=False)
     
     Nz: Optional[Union[np.ndarray, str]] = field(default=None, repr=True)
-    
+    # (mm) position of the axes of the PI stage at the beginning of the acquisition, {'axis 1 (optical axis)': mm, ...}.
+    # Axis 2 is then moved to each position of Nz
+    stage_position: Optional[dict] = field(default=None)
+
     class_description: str = 'Acquisition parameters'
 
     def wavelengths_Lc(self, iLc: int = 0) -> np.ndarray:
@@ -944,6 +947,12 @@ def acquire(DMD: ALP4,
 
     if combi_params is None and combi is not None:
         combi_params = combi.get_params(verbose = True)
+    try:
+        # position of the 3 axes of the PI stage, saved in the metadata (to come back to the same place)
+        acquisition_params.stage_position = {'axis ' + axis + ' (' + stage.axes_labels.get(axis, '') + ')': float(pos)
+                                             for axis, pos in zip(stage.axes, stage.read_position(verbose = True))}
+    except Exception as e:
+        print('!!!!! Warning, position of the PI stage not read, not saved in the metadata (' + str(e) + ') !!!!!')
     if acquisition_arm == 'spatial':
         check_trigger_timing(cam_spat, DMD_params)
     elif acquisition_arm == 'spectral':
