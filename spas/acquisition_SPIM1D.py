@@ -159,6 +159,8 @@ class AcquisitionParameters:
     # (mm) position of the axes of the PI stage at the beginning of the acquisition, {'axis 1 (optical axis)': mm, ...}.
     # Axis 2 is then moved to each position of Nz
     stage_position: Optional[dict] = field(default=None)
+    # state and power of the lasers read after each switch of acquire : {'Lc_611nm': {'561nm': {'state': 'ON', ...}}, 'spatial': ...}
+    lasers_state: Optional[dict] = field(default=None)
 
     class_description: str = 'Acquisition parameters'
 
@@ -831,6 +833,65 @@ def wait_cam_thread(cam_thread: CamThread, DMD, shutter, cams: list):
         raise RuntimeError('acquisition aborted: ' + str(cam_thread.error)) from cam_thread.error
 
 
+def switch_lasers(combi, states: dict, context: str = '', n_tries: int = 3, wait_s: float = 1):
+    """Switch the lasers of the combiner and check their state.
+
+    For each laser, the command (laser_on / laser_off) is sent then the state is read back (combi.read_laser) ;
+    if it is not the requested one, the command and the reading are repeated, n_tries times at most.
+    The acquisition is not stopped : a warning is printed if the state is still wrong.
+    The driver of the combiner does not raise an error when a command fails (it only logs it), hence the reading.
+
+    Parameters
+    ----------
+    states : dict
+        {laser (nm): 'ON' or 'OFF'}.
+    context : str
+        beginning of the printed messages (e.g. 'Lc = 611 nm').
+    """
+    for laser_nm, state in states.items():
+        wanted = (state == 'ON')
+        read_state = None
+        for i_try in range(1, n_tries + 1):
+            try:
+                if wanted:
+                    combi.laser_on(laser_nm)
+                else:
+                    combi.laser_off(laser_nm)
+            except Exception as e:
+                print('!!!!! Warning, ' + context + ' : laser ' + str(laser_nm) + ' nm ' + state + ' command failed (' + str(e) + ') !!!!!')
+            time.sleep(wait_s)
+            try:
+                (power_percent, read_state) = combi.read_laser(laser_nm)
+            except Exception as e:
+                print('!!!!! Warning, ' + context + ' : state of the laser ' + str(laser_nm) + ' nm not read (' + str(e) + ') !!!!!')
+                (power_percent, read_state) = (None, None)
+            read_str = '?' if read_state is None else ('ON' if read_state else 'OFF')
+            power_str = '' if power_percent is None else ', ' + f"{power_percent:.3g}" + ' %'
+            print(context + ' : laser ' + str(laser_nm) + ' nm ' + state + ' (try ' + str(i_try) + ' / ' + str(n_tries) +
+                  ', state read : ' + read_str + power_str + ')')
+            if read_state is not None and bool(read_state) == wanted:
+                break
+        else:
+            print('!!!!! Warning, ' + context + ' : laser ' + str(laser_nm) + ' nm still not ' + state + ' after ' +
+                  str(n_tries) + ' tries (state read : ' + read_str + '), the acquisition continues !!!!!')
+
+
+def record_lasers(combi, acquisition_params, key: str):
+    """Read the power and the state of all the lasers (combi.get_params) after a switch and store them in
+    acquisition_params.lasers_state[key], saved in metadata.json (combi_params is the state before acquire)."""
+    try:
+        lasers = combi.get_params(verbose = True).lasers
+    except Exception as e:
+        print('!!!!! Warning, state of the lasers not read (' + str(e) + ') !!!!!')
+        return
+    if acquisition_params.lasers_state is None:
+        acquisition_params.lasers_state = {}
+    acquisition_params.lasers_state[key] = {f"{laser['wavelength_nm']:g}nm": {'state': laser['state'],
+                                                                               'power_mW': laser['power_mW'],
+                                                                               'power_percent': laser['power_percent']}
+                                            for laser in lasers}
+
+
 def keep_system_awake(func):
     """Decorator: prevent Windows from going to sleep (System Idle) while func runs.
 
@@ -1006,14 +1067,10 @@ def acquire(DMD: ALP4,
         Lc_nm = acquisition_params.Lc[iLc][0]
         if combi is not None and Lc_nm in laser_switch:
             shutter.close()
-            for laser_nm, state in laser_switch[Lc_nm].items():
-                if state == 'ON':
-                    combi.laser_on(laser_nm)
-                else:
-                    combi.laser_off(laser_nm)
-                print('Lc = ' + str(Lc_nm) + ' nm : laser ' + str(laser_nm) + ' nm ' + state)
+            switch_lasers(combi, laser_switch[Lc_nm], 'Lc = ' + str(Lc_nm) + ' nm')
             print('waiting ' + str(laser_wait_s) + ' s for the lasers to stabilize')
             time.sleep(laser_wait_s)
+            record_lasers(combi, acquisition_params, 'Lc_' + str(Lc_nm) + 'nm')
             shutter.open()
         for iNR in range(acquisition_params.NRepetitions):#tqdm(range(acquisition_params.NRepetitions)):
             print('\n')
@@ -1115,14 +1172,10 @@ def acquire(DMD: ALP4,
         mirror.set_position(acquisition_arm, verbose = True)
         if combi is not None and spatial_lasers:
             # lasers of the spatial images (e.g. all ON), after the switches of the spectral acquisitions
-            for laser_nm, state in spatial_lasers.items():
-                if state == 'ON':
-                    combi.laser_on(laser_nm)
-                else:
-                    combi.laser_off(laser_nm)
-                print(acquisition_arm + ' acquisition : laser ' + str(laser_nm) + ' nm ' + state)
+            switch_lasers(combi, spatial_lasers, acquisition_arm + ' acquisition')
             print('waiting ' + str(laser_wait_s) + ' s for the lasers to stabilize')
             time.sleep(laser_wait_s)
+            record_lasers(combi, acquisition_params, acquisition_arm)
         print(acquisition_arm + " acquisition is beginning")
         first_acqui = True
         shutter.open()
