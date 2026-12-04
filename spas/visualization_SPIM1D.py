@@ -679,6 +679,236 @@ def plot_acqui(had_reco_all, spatial_acqui, acquisition_params, all_path, name: 
             all_path.fig_spatial_path = path_spat_temp
 
     
+def plot_3D(had_reco_all, spatial_acqui, acquisition_params, all_path = None, name: str = 'had_exp_reco',
+            fov_slit_mm: float = 2.98, fov_x_mm: float = 2.27, px_spat_um: float = 1.46, Lc_colors: dict = None,
+            lambda_range: dict = None, smooth: float = 1.0, threshold: float = 0.3, gamma_spat: float = 0.5,
+            spat_bin: int = 16, z_scale: float = 4, register: bool = True, marker_size: float = 12,
+            alpha_planes: float = 0.5, save_fig: bool = True):
+    """3D views of a 3D acquisition (several positions Nz of the PI stage), rotated with the mouse.
+
+    Three figures, each with a 3D view (left, rotated with the mouse with an interactive backend : %matplotlib qt in
+    Spyder) and the projection along z (right) :
+      1. spatial arm : the images of the spatial camera at each Nz as planes in gray, and their sum ;
+      2. spectral arm : the hyperspectral cubes summed over lambda, one color per Lc (525 nm green, 611 nm red),
+         voxels above threshold, and the maximum projection along z ;
+      3. fusion : the planes of the spatial arm and the voxels of the spectral arm in the same frame (mm).
+    The cubes are placed on the images of the spatial camera by cross-correlation of the sums (register = True),
+    otherwise centered.
+
+    Parameters
+    ----------
+    had_reco_all : np.ndarray
+        (slit, x, lambda) followed by (Nz, Lc, NA), squeezed or not (live_hadamard_reco, had_exp_reco). NA : mean.
+    spatial_acqui : np.ndarray
+        images of the spatial camera (rows, cols) or (rows, cols, Nz) (spatial_reco), None : spectral figure only.
+    acquisition_params : AcquisitionParameters
+        Nz, Lc, NAverages, wavelengths_Lc.
+    all_path : optional
+        the figures are saved in all_path.overview_path : 3D_spatial.png, 3D_<name>.png, 3D_fused_<name>.png.
+    name : str
+        reconstruction in the file names : 'had_reco', 'had_exp_reco'.
+    fov_slit_mm, fov_x_mm : float
+        (mm) field of view of the cube along the slit (light-sheet propagation, rows) and along the DMD patterns (columns) :
+        2.98 and 2.27 mm (report result/spatial_sampling 03/12 ; 2.27 mm = lit columns of H_exp, x of had_exp_reco and of
+        had_reco). Pixel = field of view / number of pixels.
+    px_spat_um : float
+        (µm) pixel of the spatial camera in the sample.
+    Lc_colors : dict, optional
+        {Lc (nm) : (r, g, b)}. None : 525 nm green, 611 nm red, other Lc blue / magenta / cyan / yellow.
+    lambda_range : dict, optional
+        {Lc (nm) : (lambda_min, lambda_max)} : band summed for each Lc (nm). None : all the channels.
+    smooth : float
+        (pixels) gaussian filter of each spectral image (slit, x), 0 : none (the reconstructions are noisy).
+    threshold : float
+        voxels plotted where the normalized intensity > threshold (0 : median, 1 : 99.9 percentile of each Lc).
+    gamma_spat : float
+        gamma of the spatial images (< 1 : dim structures enhanced).
+    spat_bin : int
+        binning of the spatial images in the 3D views (2048 / 16 = 128 pixels : the rotation stays fluid).
+    z_scale : float
+        exaggeration of z in the 3D views (the Nz span ~0.3 mm for a field of view of 3 mm) : axis labels in true mm.
+    register : bool
+        cubes placed on the spatial images by cross-correlation, False : centered.
+    marker_size : float
+        size of the voxels (points^2).
+    alpha_planes : float
+        opacity of the spatial planes in the fused view.
+    save_fig : bool
+        save the figures (view at the opening) in all_path.overview_path.
+
+    Returns
+    -------
+    figs : list of the matplotlib figures.
+    """
+    from scipy.ndimage import gaussian_filter, zoom
+    from matplotlib import cm
+
+    Lc = acquisition_params.Lc
+    Nz = np.atleast_1d(np.asarray(acquisition_params.Nz, dtype = float))
+    NR, NLc, NA = len(Nz), len(Lc), max(int(acquisition_params.NAverages or 1), 1)
+
+    # --- hyperspectral cubes -> (slit, x, lambda, Nz, Lc), mean over NA
+    cube = np.asarray(had_reco_all, dtype = float)
+    (S, X, L) = cube.shape[:3]
+    n_cubes = cube.size // (S * X * L)
+    if n_cubes == NR * NLc * NA:
+        cube = cube.reshape(S, X, L, NR, NLc, NA).mean(axis = 5)
+    elif n_cubes == NR * NLc:
+        cube = cube.reshape(S, X, L, NR, NLc)
+    else:
+        raise ValueError('plot_3D : had_reco_all ' + str(cube.shape) + ' does not match Nz (' + str(NR) + '), Lc (' + str(NLc) + ')' +
+                         ' and NA (' + str(NA) + ')')
+    py, px = fov_slit_mm / S, fov_x_mm / X   # (mm) pixel of the cube
+
+    # --- spectral images : sum over lambda, smoothed, normalized per Lc -> v (slit, x, Nz, Lc) in [0, 1]
+    default_colors = {525: (0, 1, 0), 611: (1, 0, 0)}
+    others = [(0.2, 0.4, 1), (1, 0, 1), (0, 1, 1), (1, 1, 0)]
+    colors = []
+    v = np.zeros((S, X, NR, NLc))
+    for iL in range(NLc):
+        Lc_nm = Lc[iL][0]
+        c = (default_colors if Lc_colors is None else Lc_colors).get(Lc_nm)
+        colors.append(np.array(c if c is not None else others[iL % len(others)], dtype = float))
+        sel = slice(None)
+        if lambda_range is not None and Lc_nm in lambda_range:
+            lam = acquisition_params.wavelengths_Lc(iL)
+            sel = (lam >= lambda_range[Lc_nm][0]) & (lam <= lambda_range[Lc_nm][1])
+        img = cube[:, :, sel, :, iL].sum(axis = 2)   # (slit, x, Nz)
+        if smooth > 0:
+            img = gaussian_filter(img, sigma = (smooth, smooth, 0))
+        bg, top = np.median(img), np.percentile(img, 99.9)
+        v[:, :, :, iL] = np.clip((img - bg) / (top - bg), 0, 1)
+
+    # --- spatial images : (rows, cols, Nz) in [0, 1], gamma
+    spat = None
+    if spatial_acqui is not None:
+        spat = np.asarray(spatial_acqui, dtype = float)
+        spat = spat.reshape(spat.shape[0], spat.shape[1], -1)
+        if spat.shape[2] != NR:
+            print('Warning, ' + str(spat.shape[2]) + ' spatial images for ' + str(NR) + ' positions Nz : first image at all the Nz')
+            spat = np.repeat(spat[:, :, :1], NR, axis = 2)
+        lo, hi = np.percentile(spat, 1), np.percentile(spat, 99.9)
+        spat = np.clip((spat - lo) / (hi - lo), 0, 1) ** gamma_spat
+        ps = px_spat_um / 1000   # (mm) pixel of the spatial camera
+
+    # --- position of the cubes on the spatial images (mm) : cross-correlation of the sums, otherwise centered
+    y0, x0 = 0.0, 0.0
+    if spat is not None:
+        H_mm, W_mm = spat.shape[0] * ps, spat.shape[1] * ps
+        y0, x0 = (H_mm - S * py) / 2, (W_mm - X * px) / 2
+        if register:
+            ref = zoom(spat.sum(axis = 2), (ps / py, ps / px), order = 1)   # spatial sum on the grid of the cube
+            ref = ref - gaussian_filter(ref, 10)                             # background (stray light) removed
+            tpl = v.sum(axis = (2, 3))
+            tpl = tpl - tpl.mean()
+            shape = (ref.shape[0] + S, ref.shape[1] + X)
+            corr = np.real(np.fft.ifft2(np.fft.fft2(ref - ref.mean(), shape) * np.conj(np.fft.fft2(tpl, shape))))
+            dy, dx = np.unravel_index(np.argmax(corr), corr.shape)
+            dy, dx = (dy - shape[0] if dy > shape[0] - S else dy), (dx - shape[1] if dx > shape[1] - X else dx)
+            print('plot_3D : cube placed by cross-correlation at y = ' + str(round(dy * py, 3)) + ' mm, x = ' + str(round(dx * px, 3)) +
+                  ' mm of the spatial image (centered : ' + str(round(y0, 3)) + ', ' + str(round(x0, 3)) + ' mm)')
+            y0, x0 = dy * py, dx * px
+
+    # --- voxels of the spectral arm : color = sum of the colors of the Lc weighted by v, alpha = max of v
+    ys, xs = y0 + (np.arange(S) + 0.5) * py, x0 + (np.arange(X) + 0.5) * px
+    vmax = v.max(axis = 3)                     # (slit, x, Nz)
+    iy, ix, iz = np.nonzero(vmax > threshold)
+    rgb = np.clip(np.einsum('sxzl,lc->sxzc', v, np.array(colors)) / np.maximum(vmax, 1e-9)[..., None], 0, 1)
+    rgba = np.concatenate([rgb[iy, ix, iz], vmax[iy, ix, iz, None]], axis = 1)
+    print('plot_3D : ' + str(len(iy)) + ' voxels above threshold ' + str(threshold))
+    proj = np.clip(np.einsum('sxl,lc->sxc', v.max(axis = 2), np.array(colors)), 0, 1)   # maximum projection along z, RGB
+
+    def axes_3D(fig, title):
+        ax = fig.add_subplot(1, 2, 1, projection = '3d', computed_zorder = False)
+        ax.set_title(title)
+        ax.set_xlabel('x (mm)')
+        ax.set_ylabel('y : propagation (mm)')
+        ax.set_zlabel('Nz (mm)')
+        ax.set_zticks(Nz)
+        return ax
+
+    def limits(ax):
+        if spat is not None:
+            ax.set_xlim(0, spat.shape[1] * ps)
+            ax.set_ylim(spat.shape[0] * ps, 0)   # rows downwards, as on the 2D images
+        else:
+            ax.set_xlim(xs[0] - px / 2, xs[-1] + px / 2)
+            ax.set_ylim(ys[-1] + py / 2, ys[0] - py / 2)
+        dz = max(np.ptp(Nz), 0.05)
+        ax.set_zlim(Nz.min() - 0.05 * dz, Nz.max() + 0.05 * dz)
+        (x1, x2), (y1, y2) = ax.get_xlim(), ax.get_ylim()
+        ax.set_box_aspect((abs(x2 - x1), abs(y2 - y1), dz * 1.1 * z_scale))
+
+    def planes(ax, alpha):
+        b = max(int(spat_bin), 1)
+        h, w = spat.shape[0] // b * b, spat.shape[1] // b * b
+        small = spat[:h, :w].reshape(h // b, b, w // b, b, NR).mean(axis = (1, 3))
+        yy, xx = np.meshgrid((np.arange(h // b) + 0.5) * b * ps, (np.arange(w // b) + 0.5) * b * ps, indexing = 'ij')
+        for k in range(NR):
+            ax.plot_surface(xx, yy, np.full_like(xx, Nz[k]), facecolors = cm.gray(small[:, :, k]), rstride = 1, cstride = 1,
+                            shade = False, linewidth = 0, edgecolor = 'none', antialiased = False, alpha = alpha, zorder = 1)
+
+    def voxels(ax):
+        ax.scatter(xs[ix], ys[iy], Nz[iz], c = rgba, s = marker_size, marker = 's', linewidths = 0, depthshade = False, zorder = 2)
+
+    lc_txt = ', '.join(str(Lc[iL][0]) + ' nm ' + {(0, 1, 0): 'green', (1, 0, 0): 'red'}.get(tuple(colors[iL]), str(tuple(colors[iL])))
+                       for iL in range(NLc))
+    figs, files = [], []
+    if spat is not None:   # 1. spatial arm
+        fig = plt.figure(figsize = (14, 7))
+        ax = axes_3D(fig, 'spatial arm : images at each Nz')
+        planes(ax, 1)
+        limits(ax)
+        ax2 = fig.add_subplot(1, 2, 2)
+        total = spat.sum(axis = 2)
+        ax2.imshow(total / total.max(), cmap = 'gray', extent = (0, spat.shape[1] * ps, spat.shape[0] * ps, 0))
+        ax2.set_title('sum of the ' + str(NR) + ' spatial images')
+        ax2.set_xlabel('x (mm)')
+        ax2.set_ylabel('y : propagation (mm)')
+        figs.append(fig)
+        files.append('3D_spatial.png')
+
+    fig = plt.figure(figsize = (14, 7))   # 2. spectral arm
+    ax = axes_3D(fig, name + ' summed over lambda : ' + lc_txt)
+    voxels(ax)
+    limits(ax)
+    ax2 = fig.add_subplot(1, 2, 2)
+    ax2.imshow(proj, extent = (x0, x0 + X * px, y0 + S * py, y0))
+    ax2.set_title('maximum projection along z : ' + lc_txt)
+    ax2.set_xlabel('x (mm)')
+    ax2.set_ylabel('y : propagation (mm)')
+    figs.append(fig)
+    files.append('3D_' + name + '.png')
+
+    if spat is not None:   # 3. fusion
+        fig = plt.figure(figsize = (14, 7))
+        ax = axes_3D(fig, 'fusion : spatial arm (gray) + ' + lc_txt)
+        planes(ax, alpha_planes)
+        voxels(ax)
+        limits(ax)
+        ax2 = fig.add_subplot(1, 2, 2)
+        ax2.imshow(total / total.max(), cmap = 'gray', extent = (0, spat.shape[1] * ps, spat.shape[0] * ps, 0))
+        ax2.imshow(np.concatenate([proj, proj.max(axis = 2, keepdims = True)], axis = 2), extent = (x0, x0 + X * px, y0 + S * py, y0))
+        ax2.add_patch(plt.Rectangle((x0, y0), X * px, S * py, fill = False, edgecolor = 'w', linestyle = '--', linewidth = 0.8))
+        ax2.set_xlim(0, spat.shape[1] * ps)
+        ax2.set_ylim(spat.shape[0] * ps, 0)
+        ax2.set_title('fusion : sum of the spatial images + maximum projection')
+        ax2.set_xlabel('x (mm)')
+        ax2.set_ylabel('y : propagation (mm)')
+        figs.append(fig)
+        files.append('3D_fused_' + name + '.png')
+
+    for (fig, file) in zip(figs, files):
+        fig.tight_layout()
+        fig.subplots_adjust(wspace = 0.35)   # z label of the 3D view not over the 2D image
+        if save_fig and all_path is not None:
+            fig.savefig(os.path.join(all_path.overview_path, file), dpi = 200, bbox_inches = 'tight')
+    if 'inline' in plt.get_backend().lower():
+        print('plot_3D : inline backend, the 3D views cannot be rotated : run %matplotlib qt before (%matplotlib inline to come back)')
+    plt.show()
+    return figs
+
+
 def extract_ROI_coord(DMD_params, acquisition_parameters, all_path, data_folder_name: str, 
                       data_name: str, GT: np.ndarray, ti: float, Np: int) -> Tuple[np.ndarray, np.array, np.array]:
     
