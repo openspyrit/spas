@@ -7,7 +7,7 @@ Created on Tue Jul  7 10:32:03 2026
 
 import os
 # os.chdir('/home/mahieu/openspyrit/spim/spas/scripts')
-for scripts_dir in ('E:\openspyrit\spas\scripts', 'C:\openspyrit\spas\scripts'):   # acquisition PC, office PC
+for scripts_dir in ('E:\\openspyrit\\spas\\scripts', 'C:\\openspyrit\\spas\\scripts'):   # acquisition PC, office PC
     if os.path.isdir(scripts_dir):
         os.chdir(scripts_dir)
         break
