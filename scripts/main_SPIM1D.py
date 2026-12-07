@@ -253,7 +253,7 @@ had_exp_reco_all = had_exp_reco(raw_data, acquisition_params, combi_params, all_
 #%% Plot Spatial and had reconstruction
 plot_acqui(had_exp_reco_all, spatial_acqui, acquisition_params, all_path, name = 'had_exp_reco',   # figures ..._had_exp_reco.png : the had_reco figures are not overwritten
            iLc = 0, plot_spatial = True)   # iLc = iLc_reco of had_exp_reco if only one Lc is reconstructed
-#%% 2D fusion : spatial camera (gray), 525 nm green, 611 nm red, each layer shown / hidden with a click on the legend (web browser)
+#%% 2D fusion : spatial camera (gray), 525 nm green, 611 nm red, overlap yellow / orange, each layer shown / hidden with a click on the legend (web browser)
 fig_2D = plot_fusion_2D(had_exp_reco_all, spatial_acqui, acquisition_params, all_path, name = 'had_exp_reco',   # or had_reco_all, name = 'had_reco'
                         register          = True,     # cubes placed on the spatial images by cross-correlation, False : centered
                         n_cols            = 4,        # panels per row : projection of the Nz, then one panel per Nz
@@ -265,6 +265,7 @@ fig_2D = plot_fusion_2D(had_exp_reco_all, spatial_acqui, acquisition_params, all
                         spec_smooth       = 1.0,      # (pixels) gaussian filter of the spectral images, 0 : none
                         spec_threshold    = 0.1,      # transparent below spec_threshold (0 : median, 1 : 99.9 percentile of each Lc) : higher = less noise
                         spec_opacity      = 0.9,      # opacity at the maximum intensity
+                        spec_overlap      = True,     # overlap of the Lc : additive mixing (green + red : yellow if equal, orange if red dominates), shown only if both Lc are shown
                         # spatial arm (spatial camera)
                         spat_px_um        = 1.46,     # (µm) pixel of the spatial camera in the sample
                         spat_gamma        = 0.5,      # gamma of the spatial images (< 1 : dim structures enhanced)

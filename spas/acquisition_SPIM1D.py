@@ -627,6 +627,45 @@ def find_raw_file(raw_data_path: str, arm: str, acquisition_params, NR: int, iLc
     return min(candidates)[1] if candidates else None
 
 
+def load_raw_data(raw_data_path: str, acquisition_params, arm: str = 'spectral', verbose: bool = True) -> np.ndarray:
+    """Raw data of a previous acquisition read from the files of raw_data_path, as returned by acquire.
+
+    All the positions Nz (NR), central wavelengths Lc and averages NA of acquisition_params (read_metadata).
+
+    Parameters
+    ----------
+    raw_data_path : str
+        folder of the raw data files (all_path.raw_data_path).
+    acquisition_params : AcquisitionParameters
+        Nz, Lc and NAverages of the acquisition.
+    arm : str
+        'spectral' or 'spatial'.
+    verbose : bool
+        print the files read.
+
+    Returns
+    -------
+    raw_data : np.ndarray
+        (rows, cols, Npatterns, NA, NLc, NR), same axis order as acquire (Npatterns absent in snapshot mode).
+    """
+    NR, NLc, NA = acquisition_params.NRepetitions, len(acquisition_params.Lc), acquisition_params.NAverages
+    raw_data = None
+    for iLc in range(NLc):
+        for iNR in range(NR):
+            for iNA in range(NA):
+                path = find_raw_file(raw_data_path, arm, acquisition_params, iNR, iLc, iNA)
+                if path is None:
+                    raise FileNotFoundError(raw_data_path + '/' + raw_file_name(arm, acquisition_params, iNR, iLc, iNA) + '.npz')
+                with np.load(path) as f:
+                    r = f['arr_0']
+                if raw_data is None:
+                    raw_data = np.empty(r.shape + (NA, NLc, NR), dtype = r.dtype)
+                raw_data[..., iNA, iLc, iNR] = r
+                if verbose:
+                    print('load_raw_data : ' + os.path.basename(path))
+    return raw_data
+
+
 def Nz_str(Nz: float) -> str:
     """Position Nz (mm) rounded to 3 decimals (1 µm) for the file names and metadata.json : 7.199999999999999 -> '7.2'."""
     return str(round(float(Nz), 3))

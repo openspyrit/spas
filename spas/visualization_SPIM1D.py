@@ -1055,11 +1055,70 @@ def _plot_3D_matplotlib(d, all_path, name, threshold, spat_bin, z_scale, marker_
     return figs
 
 
+_OVL_NH, _OVL_NA = 33, 20   # overlap layer of plot_fusion_2D : levels of the color mixing (hue) and of the opacity
+
+
+# html of plot_fusion_2D : after each click on the legend, an overlap layer (meta.overlap = [legend group 1, legend group 2])
+# is shown only if its 2 Lc are shown, otherwise only the color of the Lc left is seen
+_OVERLAP_JS = '''
+var gd = document.getElementById('{plot_id}');
+function syncOverlap() {
+    var shown = {};
+    gd.data.forEach(function (t) {
+        if (!(t.meta && t.meta.overlap) && t.legendgroup && !(t.legendgroup in shown))
+            shown[t.legendgroup] = (t.visible === undefined || t.visible === true);
+    });
+    var idx = [], vis = [];
+    gd.data.forEach(function (t, i) {
+        if (t.meta && t.meta.overlap) {
+            var v = !!(shown[t.meta.overlap[0]] && shown[t.meta.overlap[1]]);
+            if (v !== (t.visible === undefined || t.visible === true)) { idx.push(i); vis.push(v); }
+        }
+    });
+    if (idx.length) Plotly.restyle(gd, {visible: vis}, idx);
+}
+gd.on('plotly_restyle', syncOverlap);
+'''
+
+
+def _overlap_colorscale(c1, c2):
+    """Discrete plotly colorscale of the overlap layer : value = ih * _OVL_NA + ia, ih : mixing f = w2 / (w1 + w2) from c1 (0) to
+    c2 (1), additive mixing c1 * (1 - f) + c2 * f brought to the full brightness (green + red : yellow at f = 0.5, orange at 2/3),
+    ia : opacity from 0 to 1."""
+    n = _OVL_NH * _OVL_NA
+    scale = []
+    for ih in range(_OVL_NH):
+        f = ih / (_OVL_NH - 1)
+        c = np.asarray(c1, dtype = float) * (1 - f) + np.asarray(c2, dtype = float) * f
+        c = c / max(c.max(), 1e-6)
+        r, g, b = (int(round(255 * k)) for k in c)
+        for ia in range(_OVL_NA):
+            k = ih * _OVL_NA + ia
+            col = 'rgba(%d,%d,%d,%.3f)' % (r, g, b, (ia + 0.5) / _OVL_NA)
+            scale += [[k / n, col], [(k + 1) / n, col]]
+    return scale
+
+
+def _overlap_layer(I1, I2, thr, opacity):
+    """Overlap layer of 2 spectral images in [0, 1] : value of _overlap_colorscale where both are above thr (NaN elsewhere :
+    transparent), opacity of the two layers stacked 1 - (1 - a1) (1 - a2) ; customdata : the 2 intensities (hover)."""
+    w1 = np.clip((I1 - thr) / (1 - thr), 0, 1)   # weights as the alpha of the Lc layers : 0 at thr, 1 at the maximum
+    w2 = np.clip((I2 - thr) / (1 - thr), 0, 1)
+    both = (w1 > 0) & (w2 > 0)
+    f = w2 / np.where(both, w1 + w2, 1)
+    alpha = 1 - (1 - opacity * w1) * (1 - opacity * w2)
+    ih = np.clip(np.round(f * (_OVL_NH - 1)), 0, _OVL_NH - 1)
+    ia = np.clip(np.floor(alpha * _OVL_NA), 0, _OVL_NA - 1)
+    z = np.where(both, ih * _OVL_NA + ia + 0.5, np.nan).astype(np.float32)
+    return z, np.stack([I1, I2], axis = -1).astype(np.float32)
+
+
 def plot_fusion_2D(had_reco_all, spatial_acqui, acquisition_params, all_path = None, name: str = 'had_exp_reco',
                    register: bool = True, n_cols: int = 4, open_browser: bool = True, save_fig: bool = True,
                    spec_fov_slit_mm: float = 2.98, spec_fov_x_mm: float = 2.27, spec_colors: dict = None,
                    spec_lambda_range: dict = None, spec_smooth: float = 1.0, spec_threshold: float = 0.1,
-                   spec_opacity: float = 0.9, spat_px_um: float = 1.46, spat_gamma: float = 0.5, spat_bin: int = 4):
+                   spec_opacity: float = 0.9, spec_overlap: bool = True, spat_px_um: float = 1.46, spat_gamma: float = 0.5,
+                   spat_bin: int = 4):
     """2D fusion of the spatial and spectral arms, each layer shown / hidden with a click on the legend.
 
     Interactive figure in the web browser (plotly), saved in all_path.overview_path/fusion_2D_<name>.html (opened again
@@ -1107,6 +1166,11 @@ def plot_fusion_2D(had_reco_all, spatial_acqui, acquisition_params, all_path = N
         transparent below spec_threshold (normalized intensity, 0 : median, 1 : 99.9 percentile of each Lc) : higher = less noise.
     spec_opacity : float
         opacity of the cubes at the maximum intensity.
+    spec_overlap : bool
+        layer '525 + 611 nm' over the others where both Lc are above spec_threshold : additive mixing of the colors,
+        yellow when the two intensities are equal, orange when red dominates, yellow-green when green dominates
+        (one layer per pair of Lc). Not in the legend : shown only when both Lc are shown (html file, script _OVERLAP_JS) ;
+        click on '525 nm' : the green and the mixing disappear, only the red is left.
 
     spat_px_um : float
         (µm) pixel of the spatial camera in the sample.
@@ -1150,6 +1214,7 @@ def plot_fusion_2D(had_reco_all, spatial_acqui, acquisition_params, all_path = N
         x_range, y_range = [x0, x0 + X * px], [y0 + S * py, y0]
     ys, xs = y0 + (np.arange(S) + 0.5) * py, x0 + (np.arange(X) + 0.5) * px
     thr = float(np.clip(spec_threshold, 0, 0.99))
+    overlap_scales = {(i, j): _overlap_colorscale(colors[i], colors[j]) for i in range(NLc) for j in range(i + 1, NLc)}
 
     for p in range(n_pan):
         row, col = p // n_cols + 1, p % n_cols + 1
@@ -1166,6 +1231,17 @@ def plot_fusion_2D(had_reco_all, spatial_acqui, acquisition_params, all_path = N
                                      showscale = False, name = lab, legendgroup = lab, showlegend = (p == 0),
                                      hovertemplate = 'x %{x:.3f} mm, y %{y:.3f} mm, %{z:.2f}<extra>' + lab + '</extra>'),
                           row = row, col = col)
+        if spec_overlap:
+            for (iL, jL) in [(i, j) for i in range(NLc) for j in range(i + 1, NLc)]:
+                lab = str(d['Lc'][iL][0]) + ' + ' + str(d['Lc'][jL][0]) + ' nm'
+                z, cdata = _overlap_layer(spec_imgs[p][:, :, iL], spec_imgs[p][:, :, jL], thr, spec_opacity)
+                fig.add_trace(go.Heatmap(x = xs, y = ys, z = z, customdata = cdata, colorscale = overlap_scales[(iL, jL)],
+                                         zmin = 0, zmax = _OVL_NH * _OVL_NA, showscale = False, name = lab, legendgroup = 'overlap',
+                                         showlegend = False, hoverongaps = False,
+                                         meta = dict(overlap = [str(d['Lc'][iL][0]) + ' nm', str(d['Lc'][jL][0]) + ' nm']),
+                                         hovertemplate = 'x %{x:.3f} mm, y %{y:.3f} mm, ' + str(d['Lc'][iL][0]) + ' : %{customdata[0]:.2f}, '
+                                                         + str(d['Lc'][jL][0]) + ' : %{customdata[1]:.2f}<extra>' + lab + '</extra>'),
+                              row = row, col = col)
 
     fig.update_xaxes(range = x_range, title_text = 'x (mm)', showgrid = False, zeroline = False)
     fig.update_yaxes(range = y_range, showgrid = False, zeroline = False, scaleanchor = 'x', scaleratio = 1)
@@ -1179,7 +1255,8 @@ def plot_fusion_2D(had_reco_all, spatial_acqui, acquisition_params, all_path = N
         html = os.path.join(all_path.overview_path, 'fusion_2D_' + name + '.html')
     else:
         html = os.path.join(tempfile.gettempdir(), 'fusion_2D_' + name + '.html')
-    fig.write_html(html, include_plotlyjs = True)   # plotly.js in the file : opened without internet
+    fig.write_html(html, include_plotlyjs = True,   # plotly.js in the file : opened without internet
+                   post_script = _OVERLAP_JS if spec_overlap else None)
     print('plot_fusion_2D : ' + html)
     if open_browser:
         webbrowser.open('file:///' + os.path.abspath(html).replace('\\', '/'))
