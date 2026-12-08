@@ -57,8 +57,8 @@ exc_lambda = 473 # (nm)
 combi.set_power(exc_lambda, 20, unit = 'mW')   # laser (nm), power
 combi.laser_on(exc_lambda)
 #%% offset of the patterns on the DMD (for play_one_pattern)
-offset_vert = 0   # (micromirrors) vertical shift from the center of the DMD, > 0 : the pattern moves up
-offset_horz = 0   # (micromirrors) horizontal shift from the center of the DMD, > 0 : the pattern moves to the right
+offset_vert = 0   # (diagonal steps) shift of the light sheet along itself (along its Np elements), > 0 : up
+offset_horz = 0   # (diagonal steps) shift of the light sheet across itself (along Nz, ~8.9 µm per step in the sample), > 0 : to the right
 #%% setup Spatial Camera
 cam_spat_params = cam_spat.setup(expos_time  = 0.1,  # (s)
                                  gain        = 1,        # 1 or 2                              

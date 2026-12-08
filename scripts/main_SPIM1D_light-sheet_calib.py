@@ -94,8 +94,8 @@ for pat in list_pat:
     # plt.legend(['500','1000','1500'], loc=1)
     # plt.title('pattern n°= ' + str(pat))
 #%% display spatial camera in continous mode
-offset_vert = 0   # (micromirrors) vertical shift from the center of the DMD, > 0 : the pattern moves up
-offset_horz = 0   # (micromirrors) horizontal shift from the center of the DMD, > 0 : the pattern moves to the right
+offset_vert = 0   # (diagonal steps) shift of the light sheet along itself (along its Np elements), > 0 : up
+offset_horz = 0   # (diagonal steps) shift of the light sheet across itself (along Nz, ~8.9 µm per step in the sample), > 0 : to the right
 x_win, y_win = cam_spat.display_below_profile()
 combi.control(x = x_win, y = y_win)   # control of the lasers : below the profile, on the left-
 mirror.set_position('spatial', verbose = True)

@@ -442,6 +442,30 @@ def _shift_pattern(pattern: np.ndarray, offset_vert: int = 0, offset_horz: int =
     return shifted
 
 
+# pattern folders (Patterns/<pattern_dim>) whose light sheet is drawn along the anti-diagonal of the DMD
+# (from the top right to the bottom left, e.g. rows 249 - 519, columns 631 -> 391 for Walsh_sparse_16x128)
+DIAGONAL_PATTERN_DIMS = ('1D',)
+
+
+def pattern_to_DMD_offsets(offset_vert: int = 0, offset_horz: int = 0, pattern_source: str = '') -> tuple:
+    """Offsets given in the frame of the pattern -> offsets of the DMD (vertical, horizontal), in micromirrors.
+
+    For the patterns drawn along the anti-diagonal of the DMD (pattern_dim in DIAGONAL_PATTERN_DIMS), the offsets
+    are given in the frame of the light sheet, in diagonal steps (one micromirror in both directions of the DMD,
+    i.e. one row of the pattern : 13.68 µm x sqrt(2) = 19.3 µm on the DMD, about 8.9 µm in the sample) :
+        offset_horz : across the light sheet (moves it along Nz), > 0 : towards the bottom right of the DMD ;
+        offset_vert : along the light sheet (along its Np elements), > 0 : towards the top right of the DMD.
+    Otherwise the offsets are those of the DMD (unchanged).
+
+    Returns
+    -------
+    (dmd_vert, dmd_horz) : offsets for _shift_pattern (> 0 : up, > 0 : to the right).
+    """
+    if Path(pattern_source).parent.name in DIAGONAL_PATTERN_DIMS:
+        return int(offset_vert) - int(offset_horz), int(offset_vert) + int(offset_horz)
+    return int(offset_vert), int(offset_horz)
+
+
 def _update_sequence(DMD: ALP4.ALP4,
                      DMD_params: DMDParameters,
                      acquisition_params: AcquisitionParameters,
@@ -472,9 +496,9 @@ def _update_sequence(DMD: ALP4.ALP4,
         bitplanes (int, optional): 
             Pattern bitplanes. Defaults to 1.
         offset_vert (int, optional):
-            vertical shift of the patterns in micromirrors, > 0 moves them up. Defaults to 0.
+            shift of the patterns along the light sheet, > 0 moves them up (see pattern_to_DMD_offsets). Defaults to 0.
         offset_horz (int, optional):
-            horizontal shift of the patterns in micromirrors, > 0 moves them to the right. Defaults to 0.
+            shift of the patterns across the light sheet, > 0 moves them to the right (see pattern_to_DMD_offsets). Defaults to 0.
     """
     
     import cv2
@@ -513,6 +537,11 @@ def _update_sequence(DMD: ALP4.ALP4,
     pattern_first_file = os.listdir(path_base)[0]
     pattern_format = pattern_first_file[-3:]
     
+    # offsets in the frame of the pattern (diagonal for the 1D patterns) -> offsets of the DMD
+    dmd_vert, dmd_horz = pattern_to_DMD_offsets(offset_vert, offset_horz, pattern_source)
+    if offset_vert or offset_horz:
+        print(f'offset of the pattern : vert {offset_vert}, horz {offset_horz} -> DMD : vert {dmd_vert}, horz {dmd_horz} micromirrors')
+
     first_pass = True
     for index,pattern_name in enumerate(tqdm(pattern_order, unit=' patterns', total=len(pattern_order))):
         if pattern_format == 'npy': # read numpy patterns
@@ -577,7 +606,7 @@ def _update_sequence(DMD: ALP4.ALP4,
         #     plt.colorbar()
         #     plt.title('pattern n°' + str(pattern_name))
         
-        patterns = _shift_pattern(patterns, offset_vert, offset_horz)
+        patterns = _shift_pattern(patterns, dmd_vert, dmd_horz)
         patterns = patterns.ravel()
         
         DMD.SeqPut(
@@ -619,9 +648,9 @@ def setup_patterns(DMD: ALP4.ALP4,
             is to projet in loop, one or few patterns continously (see AlpProjStartCont
             in the doc for more detail). Default is False
         offset_vert (int):
-            vertical shift of the patterns in micromirrors, > 0 moves them up. Default is 0
+            shift of the patterns along the light sheet (frame of the pattern, see pattern_to_DMD_offsets), > 0 : up. Default is 0
         offset_horz (int):
-            horizontal shift of the patterns in micromirrors, > 0 moves them to the right. Default is 0
+            shift of the patterns across the light sheet (frame of the pattern, see pattern_to_DMD_offsets), > 0 : to the right. Default is 0
     """
     
     file = np.load(Path(acquisition_params.pattern_order_source))
@@ -822,9 +851,9 @@ def setup_DMD(DMD: ALP4,
             is to projet in loop, one or few patterns continuously (see AlpProjStartCont
             in the doc for more detail). Default is False
         offset_vert (int):
-            vertical shift of the patterns in micromirrors, > 0 moves them up. Default is 0
+            shift of the patterns along the light sheet (frame of the pattern, see pattern_to_DMD_offsets), > 0 : up. Default is 0
         offset_horz (int):
-            horizontal shift of the patterns in micromirrors, > 0 moves them to the right. Default is 0
+            shift of the patterns across the light sheet (frame of the pattern, see pattern_to_DMD_offsets), > 0 : to the right. Default is 0
     Raises:
         ValueError: Sum of dark phase and additional illumination time is lower
         than 400 us.
@@ -915,9 +944,12 @@ def play_one_pattern(DMD, DMD_initial_memory, cam_Par, zoom: int = 1,
         It must be longer than the readout time of the camera (24.6 ms for the Zyla at 100 MHz on 2048 rows),
         otherwise the camera ignores one trigger out of two. Default is 30000.
     offset_vert: int.
-        vertical shift of the pattern in micromirrors from the center of the DMD, > 0 moves it up. Default is 0.
+        shift of the pattern from the center of the DMD, in the frame of the pattern (see pattern_to_DMD_offsets) :
+        for the 1D patterns (diagonal), along the light sheet, in diagonal steps, > 0 : up. Default is 0.
     offset_horz: int.
-        horizontal shift of the pattern in micromirrors from the center of the DMD, > 0 moves it to the right. Default is 0.
+        shift of the pattern from the center of the DMD, in the frame of the pattern (see pattern_to_DMD_offsets) :
+        for the 1D patterns (diagonal), across the light sheet (along Nz), in diagonal steps (one row of the pattern),
+        > 0 : to the right. Default is 0.
 
     Returns
     -------

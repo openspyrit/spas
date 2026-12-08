@@ -771,7 +771,8 @@ def scan_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, shutter, mirror, Nz
                     'complete': n_done == len(Nz),
                     'stage_position_before_scan': {'axis ' + a: float(p) for a, p in zip(stage.axes, start)},
                     'pattern': {'pattern_to_display': pattern_to_display, 'scan_mode': scan_mode, 'Np': Np,
-                                'pattern_thickness': pattern_thickness, 'offset_vert': offset_vert, 'offset_horz': offset_horz},
+                                'pattern_thickness': pattern_thickness, 'offset_vert': offset_vert, 'offset_horz': offset_horz,
+                                'offset_frame': 'pattern (diagonal steps, see spas.DMD_module.pattern_to_DMD_offsets)'},
                     'n_frames': n_frames, 'n_discard': n_discard, 'warmup_s': warmup_s, 'settle_s': settle_s,
                     'exposure_time_s': expo_s, 'total_time_s': round(time.time() - t0, 1),
                     'camera': json.loads(cam_params.to_json()) if hasattr(cam_params, 'to_json') else None,
@@ -783,6 +784,181 @@ def scan_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, shutter, mirror, Nz
         print('scan_Nz : ' + str(n_done) + ' / ' + str(len(Nz)) + ' positions in ' + str(round(time.time() - t0)) + ' s, saved in ' +
               all_path.raw_data_path)
     return stack
+
+
+def walsh_pair(k: int) -> tuple:
+    """Indexes (positive, negative) of the Walsh function k in the patterns Walsh_sparse_<thickness>x<Np> :
+    pattern 0 = all the light sheet ON, 1 = all OFF, 2k / 2k+1 = Walsh function k positive / negative
+    (k = Np / 2 - 1 : the finest one, patterns 126 / 127 for Np = 128)."""
+    return (2 * k, 2 * k + 1)
+
+
+def scan_offsets(DMD, DMD_initial_memory, cam, cam_params, obj_stage, shutter, mirror, offsets, all_path,
+                 axis: str = 'horz', patterns = None, focus_pattern: int = 127,
+                 scan_mode: str = 'Walsh_sparse', Np: int = 128, pattern_thickness: int = 16,
+                 af_half_range: float = 0.3, af_step: float = 0.05,
+                 zstack_half_range: float = 0.1, zstack_step: float = 0.025,
+                 n_discard: int = 1, warmup_s: float = 5, combi_params = None,
+                 object_name: str = '', description: str = '', verbose: bool = True) -> dict:
+    """Light sheet moved on the DMD (offset of the pattern) : for each offset, autofocus of the collection objective
+    on the image of focus_pattern, images of patterns at the best focus, and a z-stack of focus_pattern around it.
+
+    Aim : find how far from the center of the DMD the light sheet stays sharp (2D Walsh patterns = several light
+    sheets at different offsets) and which offset gives the sharpest light sheet. Sample : fluorescent cuvette
+    (uniform), spatial camera (snapshot mode, triggered by the DMD that plays one pattern in loop).
+
+    The offsets are done from the one closest to 0 outwards ; the autofocus of each offset starts from the best
+    focus predicted by a straight line through the offsets already done (the nearest one if only one is done).
+
+    The offsets are in the frame of the pattern (spas.DMD_module.pattern_to_DMD_offsets) : the 1D patterns are drawn
+    along the diagonal of the DMD, 'horz' moves the light sheet across itself (along Nz, about 8.9 µm per step in the
+    sample) and 'vert' along itself, in diagonal steps (one row of the pattern, 1 micromirror in both directions).
+
+    Parameters
+    ----------
+    DMD, DMD_initial_memory :
+        the DMD (init_DMD).
+    cam, cam_params : AndorCam, its parameters
+        camera of the images (cam_spat in general, snapshot mode).
+    obj_stage : CollectObjStage
+        stage of the collection objective (homed).
+    shutter, mirror :
+        shutter and flipping mirror (set to cam.arm).
+    offsets : list of int
+        (diagonal steps) shifts of the pattern in its own frame, e.g. range(-240, 241, 40) ; the 16 x 128 pattern
+        is cropped by the edge of the DMD beyond +-248.
+    all_path : func_path
+        images in all_path.raw_data_path : <arm>_off<axis>_<+offset>_pat_<p>.npz (arr_0 : image uint16) and
+        <arm>_off<axis>_<+offset>_zstack_pat_<focus_pattern>.npz (stack (nz, rows, cols) uint16, z_mm) ;
+        metadata in all_path.subfolder_path/metadata_scan_offsets.json, written after each offset.
+    axis : str
+        'horz' (offset_horz : across the light sheet, along Nz) or 'vert' (offset_vert : along the light sheet).
+    patterns : list of int
+        patterns acquired at the best focus. None : 0 (all ON), 1 (all OFF) and the pairs (positive, negative) of the
+        Walsh functions 1, 2, 4, 8, 16, 32 and Np / 2 - 1 (the finest one).
+    focus_pattern : int
+        pattern of the autofocus and of the z-stack (127 : finest Walsh function, negative).
+    af_half_range, af_step : float
+        (mm) coarse scan of the autofocus (see CollectObjStage.autofocus).
+    zstack_half_range, zstack_step : float
+        (mm) z-stack of focus_pattern around the best focus ; zstack_half_range = 0 : no z-stack.
+    n_discard : int
+        images discarded after each change of pattern or move of the objective.
+    warmup_s : float
+        (s) wait after the opening of the shutter.
+    combi_params : Combiner_Parameters
+        power and state of the lasers, saved in the metadata.
+
+    Returns
+    -------
+    results : dict
+        {offset: {'focus_mm', 'sharpness', 'zstack_z_mm', 'zstack_sharpness'}}.
+    """
+    import datetime
+    from spas.DMD_module import play_one_pattern, pattern_to_DMD_offsets
+    from spas.stage_collect_obj_module import sharpness
+    if axis not in ('horz', 'vert'):
+        raise ValueError("axis must be 'horz' or 'vert'")
+    if patterns is None:
+        patterns = [0, 1] + [p for k in (1, 2, 4, 8, 16, 32, Np // 2 - 1) for p in walsh_pair(k)]
+    patterns = [int(p) for p in patterns]
+    offsets = sorted({int(o) for o in offsets}, key = lambda o: (abs(o), o))   # 0, then outwards
+    arm = cam.arm
+    focus_start = obj_stage.read_position()
+    results = {}
+    t0 = time.time()
+
+    def name(o):
+        return arm + '_off' + axis + '_' + f'{o:+04d}'
+
+    def dmd_offsets(o):
+        return list(pattern_to_DMD_offsets(o if axis == 'vert' else 0, o if axis == 'horz' else 0,
+                                           '../Patterns/1D/' + scan_mode + '_' + str(pattern_thickness) + 'x' + str(Np)))
+
+    def show(p, o):
+        DMD.Halt()
+        play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_params, pattern_to_display = 'gray_' + str(p),
+                         pattern_dim = '1D', scan_mode = scan_mode, Np = Np, pattern_thickness = pattern_thickness,
+                         offset_vert = o if axis == 'vert' else 0, offset_horz = o if axis == 'horz' else 0)
+        for _ in range(n_discard):
+            cam.snap()
+
+    def save_metadata(complete):
+        metadata = {'date': datetime.datetime.now().isoformat(timespec = 'seconds'),
+                    'type': 'scan_offsets (sharpness of the light sheet vs offset of the pattern on the DMD)',
+                    'object': object_name, 'description': description, 'arm': arm, 'axis': axis,
+                    'offsets': offsets, 'offsets_done': list(results.keys()), 'complete': complete,
+                    'offset_frame': 'pattern (diagonal steps, see spas.DMD_module.pattern_to_DMD_offsets)',
+                    'dmd_offsets_vert_horz': {str(o): dmd_offsets(o) for o in offsets},
+                    'patterns': patterns, 'focus_pattern': focus_pattern,
+                    'pattern': {'scan_mode': scan_mode, 'Np': Np, 'pattern_thickness': pattern_thickness},
+                    'autofocus': {'half_range_mm': af_half_range, 'step_mm': af_step},
+                    'zstack': {'half_range_mm': zstack_half_range, 'step_mm': zstack_step},
+                    'n_discard': n_discard, 'objective_position_before_scan_mm': focus_start,
+                    'results': {str(o): r for o, r in results.items()},
+                    'exposure_time_s': cam.get("ExposureTime"), 'total_time_s': round(time.time() - t0, 1),
+                    'camera': json.loads(cam_params.to_json()) if hasattr(cam_params, 'to_json') else None,
+                    'lasers': json.loads(combi_params.to_json()) if combi_params is not None else None}
+        with open(Path(all_path.subfolder_path) / 'metadata_scan_offsets.json', 'w', encoding = 'utf8') as f:
+            json.dump(metadata, f, ensure_ascii = False, indent = 4, default = str)
+
+    print('scan_offsets : ' + str(len(offsets)) + ' offsets (' + axis + ') ' + str(offsets) + ', ' + str(len(patterns)) +
+          ' patterns at the best focus, z-stack of the pattern ' + str(focus_pattern))
+    mirror.set_position(arm, verbose = verbose)
+    try:
+        shutter.open()
+        time.sleep(warmup_s)
+        for o in offsets:
+            t_o = time.time()
+            # autofocus on focus_pattern, from the best focus predicted by the offsets already done
+            if len(results) >= 2:
+                done = sorted(results)
+                fit = np.polyfit(done, [results[d]['focus_mm'] for d in done], 1)
+                obj_stage.move_to(float(np.polyval(fit, o)))
+            elif results:
+                nearest = min(results, key = lambda d: abs(d - o))
+                obj_stage.move_to(results[nearest]['focus_mm'])
+            show(focus_pattern, o)
+            focus = float(obj_stage.autofocus(cam, half_range = af_half_range, step = af_step))
+            img = cam.snap()
+            results[o] = {'focus_mm': focus, 'sharpness': sharpness(img)}
+            np.savez(all_path.raw_data_path + '/' + name(o) + '_pat_' + str(focus_pattern), img, allow_pickle = False)
+            # the other patterns at the best focus
+            for p in patterns:
+                if p == focus_pattern:
+                    continue
+                show(p, o)
+                img = cam.snap()
+                if img.max() >= 2**cam.bit_depth() - 1:
+                    print('!!!!! Warning, saturation : offset ' + str(o) + ', pattern ' + str(p) + ' !!!!!')
+                np.savez(all_path.raw_data_path + '/' + name(o) + '_pat_' + str(p), img, allow_pickle = False)
+            # z-stack of focus_pattern around the best focus
+            if zstack_half_range > 0:
+                show(focus_pattern, o)
+                z = np.round(np.arange(focus - zstack_half_range, focus + zstack_half_range + zstack_step / 2, zstack_step), 4)
+                stack = []
+                obj_stage._approach(float(z[0]))   # from below, as the autofocus (backlash)
+                for zi in z:
+                    obj_stage.move_to(float(zi))
+                    for _ in range(n_discard):
+                        cam.snap()
+                    stack.append(cam.snap())
+                stack = np.stack(stack)
+                np.savez(all_path.raw_data_path + '/' + name(o) + '_zstack_pat_' + str(focus_pattern), stack = stack, z_mm = z)
+                results[o]['zstack_z_mm'] = z.tolist()
+                results[o]['zstack_sharpness'] = [sharpness(s) for s in stack]
+                obj_stage._approach(focus)
+                obj_stage.move_to(focus)
+            save_metadata(False)
+            print('offset ' + f'{o:+d}' + ' : best focus ' + str(round(focus, 4)) + ' mm, sharpness ' + f'{results[o]["sharpness"]:.4g}' +
+                  ' (' + str(round(time.time() - t_o)) + ' s) [' + str(len(results)) + '/' + str(len(offsets)) + ']')
+    finally:
+        shutter.close()
+        DMD.Halt()
+        save_metadata(len(results) == len(offsets))
+        print('scan_offsets : ' + str(len(results)) + ' / ' + str(len(offsets)) + ' offsets in ' + str(round(time.time() - t0)) +
+              ' s, saved in ' + all_path.raw_data_path)
+    return results
 
 
 def Nz_str(Nz: float) -> str:
