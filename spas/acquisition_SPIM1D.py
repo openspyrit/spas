@@ -596,15 +596,16 @@ def popup():
    
 def raw_file_name(arm: str, acquisition_params, NR: int, iLc: int, NA: int) -> str:
     """Name (without the extension .npz) of the raw data file of one acquisition in all_path.raw_data_path.
-    The position Nz is rounded to 3 decimals (Nz_str)."""
-    return (arm + '_Ny_' + Nz_str(np.atleast_1d(acquisition_params.Nz)[NR]) + 'mm_Gr_' + str(acquisition_params.Lc[iLc][1]) +
+    The position Nz is rounded to 3 decimals (Nz_str). Before 2026-12-08 the files were named <arm>_Ny_... :
+    find_raw_file reads both names."""
+    return (arm + '_Nz_' + Nz_str(np.atleast_1d(acquisition_params.Nz)[NR]) + 'mm_Gr_' + str(acquisition_params.Lc[iLc][1]) +
             '_Lc_' + str(acquisition_params.Lc[iLc][0]) + 'nm_NA_' + str(NA))
 
 
 def find_raw_file(raw_data_path: str, arm: str, acquisition_params, NR: int, iLc: int, NA: int):
     """Path of the raw data file of one acquisition, None if it does not exist.
 
-    The name with Nz rounded to 3 decimals is searched first. The older acquisitions were saved with the
+    The name with Nz rounded to 3 decimals is searched first, then the older name <arm>_Ny_... (before 2026-12-08). The older acquisitions were saved with the
     full value of Nz (7.199999999999999, 7.2502631) while metadata.json has it rounded : the file of the same
     arm, Lc and NA whose Nz is within 1 µm (or 0.1 µm of the 4-decimal rounding) is then used.
     """
@@ -612,12 +613,15 @@ def find_raw_file(raw_data_path: str, arm: str, acquisition_params, NR: int, iLc
     path = raw_data_path + '/' + raw_file_name(arm, acquisition_params, NR, iLc, NA) + '.npz'
     if os.path.exists(path):
         return path
+    path_Ny = raw_data_path + '/' + raw_file_name(arm, acquisition_params, NR, iLc, NA).replace(arm + '_Nz_', arm + '_Ny_', 1) + '.npz'
+    if os.path.exists(path_Ny):
+        return path_Ny
     Nz = float(np.atleast_1d(acquisition_params.Nz)[NR])
     (Lc, grating) = (float(acquisition_params.Lc[iLc][0]), int(acquisition_params.Lc[iLc][1]))
     candidates = []
-    for f in glob.glob(glob.escape(raw_data_path) + '/' + arm + '_Ny_*.npz'):
-        # older names : Lc can also be written as a float (Lc_525.0nm)
-        m = re.match(re.escape(arm) + r'_Ny_([0-9.]+)mm_Gr_([0-9]+)_Lc_([0-9.]+)nm_NA_([0-9]+)\.npz$', os.path.basename(f))
+    for f in glob.glob(glob.escape(raw_data_path) + '/' + arm + '_N[yz]_*.npz'):
+        # older names : Ny instead of Nz, Lc can also be written as a float (Lc_525.0nm)
+        m = re.match(re.escape(arm) + r'_N[yz]_([0-9.]+)mm_Gr_([0-9]+)_Lc_([0-9.]+)nm_NA_([0-9]+)\.npz$', os.path.basename(f))
         try:
             if m and int(m.group(2)) == grating and abs(float(m.group(3)) - Lc) < 1e-6 and int(m.group(4)) == NA:
                 candidates.append((abs(float(m.group(1)) - Nz), f))
@@ -664,6 +668,121 @@ def load_raw_data(raw_data_path: str, acquisition_params, arm: str = 'spectral',
                 if verbose:
                     print('load_raw_data : ' + os.path.basename(path))
     return raw_data
+
+
+def scan_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, shutter, mirror, Nz, all_path,
+            pattern_to_display: str = 'gray_0', scan_mode: str = 'Walsh_sparse', Np: int = 128, pattern_thickness: int = 16,
+            offset_vert: int = 0, offset_horz: int = 0, axis: str = '2', n_frames: int = 1, n_discard: int = 1,
+            warmup_s: float = 2, settle_s: float = 0.5, go_back: bool = True, combi_params = None,
+            object_name: str = '', description: str = '', verbose: bool = True) -> np.ndarray:
+    """Scan of the PI stage along Nz with one fixed pattern on the DMD : one image of the camera per position.
+
+    Measure of the thickness of the light sheet : sample of fluorescent beads (agar), the beads are lit when they
+    cross the light sheet, the profile of each bead along Nz is the profile of the light sheet.
+    The DMD plays pattern_to_display in loop (play_one_pattern) and triggers the camera (external trigger) : the
+    images are read with cam.snap (raw, no median filter). The light sheet stays on during the whole scan.
+
+    Parameters
+    ----------
+    DMD, DMD_initial_memory :
+        the DMD (init_DMD).
+    cam : AndorCam
+        camera of the images (cam_spat in general) ; cam_params : its parameters (cam.setup).
+    stage : PIStage
+        stage moved along axis ; shutter, mirror : shutter and flipping mirror (set to cam.arm).
+    Nz : array
+        (mm) positions of the stage, e.g. np.round(np.arange(7.40, 7.65 + 1e-9, 0.005), 4).
+    all_path : func_path
+        the images are saved in all_path.raw_data_path as <arm>_Nz_<Nz>mm.npz (arr_0 : (rows, cols) uint16 if
+        n_frames = 1, float32 mean of the n_frames else), metadata in all_path.subfolder_path/metadata_scan_Nz.json.
+    pattern_to_display, scan_mode, Np, pattern_thickness, offset_vert, offset_horz :
+        pattern of the DMD, as play_one_pattern ('gray_0' : first Walsh function, the whole light sheet).
+    axis : str
+        axis of the stage ('2' : the axis of the Nz of acquire).
+    n_frames : int
+        images averaged at each position.
+    n_discard : int
+        images read and discarded after each move (exposure started during the move).
+    warmup_s : float
+        (s) wait after the opening of the shutter, before the first position (the first image of a scan was
+        overexposed on 2026-12-07).
+    settle_s : float
+        (s) wait after each move, added to the one of stage.move_axis.
+    go_back : bool
+        the stage comes back to its position before the scan.
+    combi_params : Combiner_Parameters
+        power and state of the lasers, saved in the metadata. None : not saved.
+    object_name, description : str
+        saved in the metadata.
+
+    Returns
+    -------
+    stack : np.ndarray
+        (len(Nz), rows, cols) images, float32.
+    """
+    import datetime
+    from spas.DMD_module import play_one_pattern   # here : DMD_module imports acquisition_SPIM1D
+    Nz = np.atleast_1d(np.asarray(Nz, dtype = float))
+    arm = cam.arm
+    start = stage.read_position(verbose = False)
+    start_axis = float(start[list(stage.axes).index(axis)])
+    bit_depth = cam.bit_depth()
+    expo_s = cam.get("ExposureTime")
+    t_est = len(Nz) * (n_frames + n_discard) * (expo_s + 0.05) + len(Nz) * (settle_s + 0.5) + warmup_s
+    print('scan_Nz : ' + str(len(Nz)) + ' positions from ' + Nz_str(Nz[0]) + ' to ' + Nz_str(Nz[-1]) + ' mm (axis ' + axis +
+          '), expected time ~ ' + str(int(t_est // 60)) + ' min ' + str(int(t_est % 60)) + ' s')
+    stack = None
+    measured = []
+    t0 = time.time()
+    mirror.set_position(arm, verbose = verbose)
+    play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_params, pattern_to_display = pattern_to_display,
+                     pattern_dim = '1D', scan_mode = scan_mode, Np = Np, pattern_thickness = pattern_thickness,
+                     offset_vert = offset_vert, offset_horz = offset_horz)
+    try:
+        shutter.open()
+        time.sleep(warmup_s)
+        for (i, z) in enumerate(Nz):
+            stage.move_axis(axis = axis, array_to_move = [z], verbose = False)
+            time.sleep(settle_s)
+            pos = float(stage.read_position(verbose = False)[list(stage.axes).index(axis)])
+            measured.append(pos)
+            for _ in range(n_discard):
+                cam.snap()
+            frames = np.stack([cam.snap() for _ in range(n_frames)])
+            if frames.max() >= 2**bit_depth - 1:
+                print('!!!!! Warning, saturation at Nz = ' + Nz_str(z) + ' mm !!!!!')
+            img = frames[0] if n_frames == 1 else frames.astype(np.float32).mean(0)
+            np.savez(all_path.raw_data_path + '/' + arm + '_Nz_' + Nz_str(z) + 'mm', img, allow_pickle = False)
+            if stack is None:
+                stack = np.empty((len(Nz),) + img.shape, dtype = np.float32)
+            stack[i] = img
+            if verbose:
+                print('Nz = ' + Nz_str(z) + ' mm (measured ' + str(round(pos, 5)) + ' mm) : mean ' +
+                      str(round(float(img.mean()), 1)) + ', max ' + str(int(img.max())) + '  [' + str(i + 1) + '/' + str(len(Nz)) + ']')
+    finally:
+        shutter.close()
+        DMD.Halt()
+        n_done = len(measured)
+        metadata = {'date': datetime.datetime.now().isoformat(timespec = 'seconds'),
+                    'type': 'scan_Nz (thickness of the light sheet)',
+                    'object': object_name, 'description': description,
+                    'arm': arm, 'axis': axis, 'Nz_mm': [float(Nz_str(z)) for z in Nz[:n_done]],
+                    'Nz_measured_mm': measured, 'step_um': round(float(np.median(np.diff(Nz)) * 1000), 3) if len(Nz) > 1 else None,
+                    'complete': n_done == len(Nz),
+                    'stage_position_before_scan': {'axis ' + a: float(p) for a, p in zip(stage.axes, start)},
+                    'pattern': {'pattern_to_display': pattern_to_display, 'scan_mode': scan_mode, 'Np': Np,
+                                'pattern_thickness': pattern_thickness, 'offset_vert': offset_vert, 'offset_horz': offset_horz},
+                    'n_frames': n_frames, 'n_discard': n_discard, 'warmup_s': warmup_s, 'settle_s': settle_s,
+                    'exposure_time_s': expo_s, 'total_time_s': round(time.time() - t0, 1),
+                    'camera': json.loads(cam_params.to_json()) if hasattr(cam_params, 'to_json') else None,
+                    'lasers': json.loads(combi_params.to_json()) if combi_params is not None else None}
+        with open(Path(all_path.subfolder_path) / 'metadata_scan_Nz.json', 'w', encoding = 'utf8') as f:
+            json.dump(metadata, f, ensure_ascii = False, indent = 4, default = str)
+        if go_back:
+            stage.move_axis(axis = axis, array_to_move = [start_axis], verbose = False)
+        print('scan_Nz : ' + str(n_done) + ' / ' + str(len(Nz)) + ' positions in ' + str(round(time.time() - t0)) + ' s, saved in ' +
+              all_path.raw_data_path)
+    return stack
 
 
 def Nz_str(Nz: float) -> str:

@@ -622,7 +622,7 @@ def plot_acqui(had_reco_all, spatial_acqui, acquisition_params, all_path, name: 
         save had_reco_all (all the dimensions) in <data folder>/<name>.npz if this file does not exist.
 
     The figures are named spectral_<type>_<name>.png for a single acquisition (one Nz, one Lc), else
-    spectral_Ny_<Nz>mm_Lc_<Lc>nm[_NA_<k>]_<type>_<name>.png, and spatial_arm_[Ny_<Nz>mm_]view.png.
+    spectral_Nz_<Nz>mm_Lc_<Lc>nm[_NA_<k>]_<type>_<name>.png, and spatial_arm_[Nz_<Nz>mm_]view.png.
     """
     Lc = acquisition_params.Lc
     Nz = np.atleast_1d(acquisition_params.Nz)
@@ -658,7 +658,7 @@ def plot_acqui(had_reco_all, spatial_acqui, acquisition_params, all_path, name: 
         for (k, iR) in enumerate(list_NR):
             for (l, iL) in enumerate(list_Lc):
                 for iA in range(n_NA):
-                    add_info_path = '' if single else ('_Ny_' + Nz_str(Nz[iR]) + 'mm_Lc_' + str(Lc[iL][0]) + 'nm' +
+                    add_info_path = '' if single else ('_Nz_' + Nz_str(Nz[iR]) + 'mm_Lc_' + str(Lc[iL][0]) + 'nm' +
                                                        ('_NA_' + str(iA) if n_NA > 1 else ''))
                     all_path.fig_had_reco_path = path_spec_temp + add_info_path
                     plot_reco_without_NN(acquisition_params, cube[:, :, :, k, l, iA], all_path, iLc = iL,
@@ -673,7 +673,7 @@ def plot_acqui(had_reco_all, spatial_acqui, acquisition_params, all_path, name: 
         list_spat = range(NR) if spat.shape[2] == NR else [iNR] * spat.shape[2]
         try:
             for (k, iR) in enumerate(list_spat):
-                all_path.fig_spatial_path = path_spat_temp + ('' if NR == 1 else '_Ny_' + Nz_str(Nz[iR]) + 'mm')
+                all_path.fig_spatial_path = path_spat_temp + ('' if NR == 1 else '_Nz_' + Nz_str(Nz[iR]) + 'mm')
                 plot_spatial_acqui(acquisition_params, spat[:, :, k], all_path)
         finally:
             all_path.fig_spatial_path = path_spat_temp
