@@ -60,7 +60,7 @@ exc_lambda = 473 # (nm) 515 nm is absorbed by the fluorophore of the cuvette
 combi.set_power(exc_lambda, 20, unit = 'mW')   # laser (nm), power
 combi.laser_on(exc_lambda)
 #%% setup Spatial Camera
-cam_spat_params = cam_spat.setup(expos_time  = 0.1,      # (s) no saturation on pattern 0 (all the light sheet ON)
+cam_spat_params = cam_spat.setup(expos_time  = 0.2,      # (s) no saturation on pattern 0 (all the light sheet ON)
                                  gain        = 1,        # 1 or 2
                                  width       = 2048,     # max = 2048
                                  height      = 2048,     # max = 2048
@@ -91,12 +91,12 @@ combi_params = combi.get_params(verbose = True)
 # 'horz' moves the light sheet across itself (along Nz, ~8.9 µm per step in the sample, ~6.4 µm of objective),
 # 'vert' along itself ; the pattern is cropped by the edge of the DMD beyond +-248 steps
 offset_axis       = 'horz'                          # 'horz' (offset_horz : across the light sheet) or 'vert' (offset_vert : along it)
-offsets           = list(range(-240, 241, 40))      # (diagonal steps) 13 offsets, done from 0 outwards
+offsets           = list(range(-240, 241, 20))      # (diagonal steps of µmirror) offsets on the DMD, to convert in distance, each step of a µmirror = 19.3 µm
 pattern_thickness = 16                              # rows of the light sheet on the DMD
 Np                = 128
 patterns          = None                            # None : 0, 1 and the pairs of the Walsh functions 1, 2, 4, 8, 16, 32, 63 (16 images)
                                                     # list(range(128)) : all the patterns (full matrix, 128 images per offset)
-object_name       = 'fluo-cuve_diag'
+object_name       = 'fluo-cuve'
 data_folder       = time.strftime('%Y-%m-%d') + '_calib_offset_light_sheet'
 data_name         = ('obj_' + object_name + '_source_laser-' + str(exc_lambda) + 'nm_Walsh_sparse_' + str(pattern_thickness) + 'x' + str(Np) +
                      '_offset_' + offset_axis + '_' + str(min(offsets)) + '_' + str(max(offsets)) + '_ti_' + str(round(cam_spat_params.exposure_time_μs / 1000)) + 'ms')
