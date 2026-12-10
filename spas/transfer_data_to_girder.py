@@ -104,7 +104,8 @@ def transfer_data_SPIM1D(DMD_params, cam_spat_params, cam_spec_params, spectrogr
 def metadata_dict_SPIM1D(DMD_params, cam_spat_params, cam_spec_params, spectrograph_params, acquisition_params,
                          combi_params = None) -> dict:
     """Metadata of a SPIM1D acquisition for girder (keys a)_ACQ_, b)_SPECTRO_, c)_DMD_, d)_CAM_SPEC_, e)_CAM_SPAT_,
-    f)_COMBI_ : the lasers ON only), from the parameters of the acquisition (objects of acquire or of read_metadata)."""
+    f)_COMBI_ : the lasers ON only, per arm and per Lc from acquisition_params.lasers_state when acquire switched the
+    lasers, else from the snapshot combi_params before acquire), from the parameters of the acquisition (objects of acquire or of read_metadata)."""
     acquisition_dict = acquisition_params.__dict__
     spectrograph_dict = spectrograph_params.__dict__
     DMD_dict = DMD_params.__dict__
@@ -179,7 +180,19 @@ def metadata_dict_SPIM1D(DMD_params, cam_spat_params, cam_spec_params, spectrogr
         cam_spat_dict2[new_key] = cam_spat_dict[key]
         
     combi_dict2 = {}   # one group of keys per laser ON (all the lasers stay in metadata.json)
-    if combi_params is not None:
+    lasers_state = acquisition_dict.get('lasers_state')
+    if lasers_state:
+        # states read by acquire after each switch of the lasers (laser_switch per Lc for the spectral arm,
+        # spatial_lasers for the spatial arm) : the snapshot combi_params before acquire is not the state of the
+        # acquisitions
+        for (key, lasers) in lasers_state.items():
+            arm = 'spatial' if key == 'spatial' else 'spectral_' + key
+            prefix = 'f)_COMBI_' + arm + '_'
+            ON = [name for (name, laser) in lasers.items() if laser.get('state') == 'ON']
+            combi_dict2[prefix + 'lasers ON'] = ', '.join(ON) if ON else 'none'
+            for name in ON:
+                combi_dict2[prefix + 'laser_' + name + '_power (mW)'] = lasers[name].get('power_mW')
+    elif combi_params is not None:
         for laser in combi_params.lasers:
             if laser['state'] != 'ON':
                 continue
@@ -187,7 +200,6 @@ def metadata_dict_SPIM1D(DMD_params, cam_spat_params, cam_spec_params, spectrogr
             combi_dict2[prefix + 'state'] = laser['state']
             combi_dict2[prefix + 'measured wavelength (nm)'] = laser.get('measured_wavelength_nm')
             combi_dict2[prefix + 'power (mW)'] = laser['power_mW']
-            combi_dict2[prefix + 'power (%)'] = laser['power_percent']
             combi_dict2[prefix + 'max_power (mW)'] = laser['max_power_mW']
         
     dict = {}
@@ -211,7 +223,8 @@ def metadata_dict_SPIM1D(DMD_params, cam_spat_params, cam_spec_params, spectrogr
     dict.pop('a)_ACQ_output_directory', None)
     dict.pop('a)_ACQ_pattern_order_source', None)
     dict.pop('a)_ACQ_pattern_source', None)
-             
+    dict.pop('a)_ACQ_lasers_state', None)   # given by the f)_COMBI_ keys
+
     dict.pop('c)_DMD_apps_fpga_temperature', None)
     dict.pop('c)_DMD_class_description', None)
     dict.pop('c)_DMD_ddc_fpga_temperature', None)
@@ -856,7 +869,6 @@ def transfer_data_spectral_calib(calib, spectrograph_params, cam_spec_params, me
                 prefix = 'f)_COMBI_laser_' + f"{laser['wavelength_nm']:g}" + 'nm_'
                 metadata[prefix + 'measured wavelength (nm)'] = to_json(laser.get('measured_wavelength_nm'))
                 metadata[prefix + 'power (mW)'] = to_json(laser['power_mW'])
-                metadata[prefix + 'power (%)'] = to_json(laser['power_percent'])
 
     gc.addMetadataToFolder(data_folder_id, metadata)
     print('calibration uploaded in girder : ' + setup_version + '/' + data_folder_name + '/' + data_name)
@@ -886,6 +898,8 @@ def _jsonable(value):
 
 def _summary_list(values):
     """Short text for a list in the metadata : the list itself if short, else its length and range."""
+    if any(isinstance(v, (dict, list, tuple)) for v in values):   # list of records (e.g. moves) : left in the file
+        return str(len(values)) + ' entries : see the json file'
     if len(values) <= 20 or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values):
         return str(values) if len(str(values)) <= 500 else str(values)[:497] + '...'
     return str(len(values)) + ' values from ' + f'{min(values):g}' + ' to ' + f'{max(values):g}'
@@ -893,6 +907,9 @@ def _summary_list(values):
 
 def _flatten(d: dict, prefix: str, out: dict, skip = ()):
     """Nested dict -> flat keys prefix + key1_key2 ; lists summarized (_summary_list)."""
+    if not isinstance(d, dict):   # json file holding a list or a value
+        out[prefix.rstrip('_')] = _summary_list(list(d)) if isinstance(d, (list, tuple)) else d
+        return out
     for (key, value) in d.items():
         if key in skip or key == 'class_description':
             continue
@@ -915,7 +932,6 @@ def _lasers_ON(lasers: dict) -> dict:
         out[prefix + 'state'] = 'ON'
         out[prefix + 'measured wavelength (nm)'] = laser.get('measured_wavelength_nm')
         out[prefix + 'power (mW)'] = laser.get('power_mW')
-        out[prefix + 'power (%)'] = laser.get('power_percent')
         out[prefix + 'max_power (mW)'] = laser.get('max_power_mW')
     return out
 
@@ -946,7 +962,8 @@ def metadata_from_files(data_path: str) -> dict:
     - metadata.json (acquire) : the same keys as transfer_data_SPIM1D (metadata_dict_SPIM1D) ;
     - metadata_scan_<type>.json (scan_Nz, scan_offsets, scan_focus_Nz...) : a)_SCAN_ (results per position not
       uploaded : they stay in the json file), e)_CAM_SPAT_ / d)_CAM_SPEC_ (camera), f)_COMBI_ (lasers ON) ;
-    - other json files of the folder (calibrations...) : h)_<file name>_ (scalars and short lists) ;
+    - other json files of the folder (calibrations...) : h)_<file name>_ (scalars and short lists), except
+      metadata_obj_follow_Nz.json (moves of the collection objective) ;
     - H_exp.npz : laser of the H_exp ;
     - no metadata file : parameters of the name of the folder and positions of the raw data files."""
     import glob, json, re
@@ -970,8 +987,8 @@ def metadata_from_files(data_path: str) -> dict:
         _flatten(cam, cam_prefix, out)
         out.update(_lasers_ON(lasers))
     for f in jsons:
-        if f == main or f in scans:
-            continue
+        if os.path.basename(f) in ('metadata.json', 'metadata_obj_follow_Nz.json') or f in scans:
+            continue   # obj_follow : moves of the collection objective, in its json file only
         name = os.path.splitext(os.path.basename(f))[0]
         _flatten(json.load(open(f, encoding = 'utf8')), 'h)_' + name + '_', out, skip = ('points', 'description'))
     hexp = os.path.join(data_path, 'H_exp.npz')
