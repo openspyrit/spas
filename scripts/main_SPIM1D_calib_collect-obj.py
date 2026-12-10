@@ -123,7 +123,7 @@ if not all_path.aborted:
                             offset_vert       = 0, offset_horz = 0,
                             af_half_range     = 0.2,     # (mm) coarse scan of the autofocus around the predicted focus, extended if the best focus is at its edge
                             af_step           = 0.05,    # (mm) its step (fine scan : step / 5)
-                            slope0            = -0.26,   # (mm / mm) expected slope, prediction of the first position (-0.2745 fluorescent cuvette 2026-12-10, -0.250 expected for water / agar)
+                            slope0            = -0.255,  # (mm / mm) expected slope, prediction of the first position (-0.2553 beads in agarose 2026-12-10, -0.250 theory for water / agarose)
                             min_signal        = settings['min_signal'],   # signal (pattern 0 - pattern 1) < min_signal x the one of the start : outside the cuvette
                             max_outside       = 2,       # positions outside the cuvette in a row (after the first one inside) : end of the scan
                             n_discard         = 1,       # images discarded after each change of pattern

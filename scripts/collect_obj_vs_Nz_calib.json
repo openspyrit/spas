@@ -1,6 +1,6 @@
 {
     "description": "relative displacement of the collection objective (Z825B, mm) vs the position Nz of the PI stage (axis 2, mm) : d_obj(Nz) = polyval(coefs, Nz), d_obj(Nz_ref) = 0. When the PI stage moves from Nz1 to Nz2, the objective moves by d_obj(Nz2) - d_obj(Nz1).",
-    "date": "2026-12-10T12:44:08",
+    "date": "2026-12-10T12:51:43",
     "deg": 1,
     "coefs": [
         -0.25531824920781787,
@@ -179,8 +179,9 @@
             -36.8925863070757
         ]
     },
+    "medium": "agarose 0.5 % (fluorescent beads 0.3 µm) : same slope as water (n 1.3337 vs 1.333), used for the Drosophila legs in agarose",
     "object": "beads-agarose",
-    "acquisition_folder": "../../data/2026-12-10_calib_collect_obj/obj_beads-agarose_source_laser-515nm_Walsh_sparse_16x128_Nz_step_0.25mm_ti_50ms",
+    "acquisition_folder": "C:/openspyrit/data/2026-12-10_calib_collect_obj/obj_beads-agarose_source_laser-515nm_Walsh_sparse_16x128_Nz_step_0.25mm_ti_50ms/",
     "arm": "spatial",
     "pattern": {
         "scan_mode": "Walsh_sparse",
@@ -196,7 +197,21 @@
         "step_mm": 0.05,
         "slope0": -0.26
     },
-    "outliers_Nz_mm": [
+    "mode": "linear",
+    "slope_err": 0.0014245340898178791,
+    "excluded_Nz_mm": [
         13.25
-    ]
+    ],
+    "note": "linear scan (one direction, edge to edge). Expected 1 - 1/n = 0.250. The fluorescent cuvette (water, autofocus on the fringes of pattern 127, center_out scan) gave -0.2745 : bias of the method, not of the medium. Report : C:/openspyrit/result/collect_obj_calib_beads_2026-12-10.",
+    "comparison": {
+        "fluorescent_cuvette_water_2026-12-10": {
+            "slope": -0.27450649144414696,
+            "slope_err": 0.0007546808722219751,
+            "folder": "obj_fluo-cuve_source_laser-473nm_Walsh_sparse_16x128_Nz_step_0.5mm_ti_300ms"
+        },
+        "theory_1_minus_1_over_n": {
+            "water": 0.24981245311327827,
+            "agarose_0.5pc": 0.25020619329684346
+        }
+    }
 }
