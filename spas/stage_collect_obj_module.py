@@ -9,6 +9,7 @@ driven by the T-Cube DC servo controller TDC001 (Kinesis).
 """
 
 import clr
+import json
 import os
 import sys
 import time
@@ -356,3 +357,142 @@ class CollectObjStage:
             self.device.Disconnect()
             self.device = None
             print('Stage of the collection objective disconnected')
+
+
+# calibration of the focus of the collection objective vs the position Nz of the PI stage (axis 2) :
+# written by scripts/main_SPIM1D_calib_collect-obj.py, read by ObjFollowNz (acquisitions along Nz)
+NZ_CALIB_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'scripts', 'collect_obj_vs_Nz_calib.json')
+
+
+def save_Nz_calib(Nz, focus, Nz_ref: float = None, deg: int = 1, path: str = NZ_CALIB_FILE, extra: dict = None) -> dict:
+    """
+    Fit and save the displacement of the collection objective vs the displacement of the PI stage along Nz
+
+    Parameters
+    ----------
+    Nz, focus : arrays
+        (mm) positions of the PI stage and best focus of the objective (autofocus) at these positions.
+    Nz_ref : float
+        (mm) reference position of the PI stage : the displacements are relative to it (shift = 0 at Nz_ref).
+        The default is None : middle of the Nz measured.
+    deg : int
+        degree of the polynomial fitted on the focus vs Nz (1 : constant ratio, expected for a uniform medium).
+    path : str
+        json file. The default is NZ_CALIB_FILE (spas/scripts/collect_obj_vs_Nz_calib.json).
+    extra : dict
+        saved in the file too (date, object, acquisition folder...).
+
+    Returns
+    -------
+    calib : dict
+        the content of the file : 'coefs' (numpy.polyfit of the relative displacement d_obj (mm) vs Nz (mm)),
+        'Nz_ref_mm', 'Nz_range_mm', the points and the residuals of the fit.
+    """
+    Nz = np.asarray(Nz, dtype = float)
+    focus = np.asarray(focus, dtype = float)
+    if len(Nz) < deg + 1:
+        raise ValueError('save_Nz_calib : ' + str(len(Nz)) + ' points, at least ' + str(deg + 1) + ' needed for a fit of degree ' + str(deg))
+    Nz_ref = float((Nz.min() + Nz.max()) / 2) if Nz_ref is None else float(Nz_ref)
+    coefs = np.polyfit(Nz, focus, deg)
+    coefs[-1] -= np.polyval(coefs, Nz_ref)   # relative displacement : 0 at Nz_ref
+    d_obj = focus - focus[np.argmin(np.abs(Nz - Nz_ref))]
+    residuals = (focus - np.polyval(coefs, Nz)) - np.mean(focus - np.polyval(coefs, Nz))
+    calib = {'description': 'relative displacement of the collection objective (Z825B, mm) vs the position Nz of the PI stage '
+                            '(axis 2, mm) : d_obj(Nz) = polyval(coefs, Nz), d_obj(Nz_ref) = 0. When the PI stage moves from Nz1 '
+                            'to Nz2, the objective moves by d_obj(Nz2) - d_obj(Nz1).',
+             'date': time.strftime('%Y-%m-%dT%H:%M:%S'),
+             'deg': int(deg), 'coefs': coefs.tolist(), 'Nz_ref_mm': Nz_ref,
+             'Nz_range_mm': [float(Nz.min()), float(Nz.max())],
+             'slope_obj_per_Nz': float(np.polyval(np.polyder(coefs), Nz_ref)) if deg >= 1 else 0.0,
+             'rms_residual_um': float(np.sqrt(np.mean(residuals**2)) * 1000),
+             'points': {'Nz_mm': Nz.tolist(), 'focus_mm': focus.tolist(), 'd_obj_mm': d_obj.tolist(),
+                        'residual_um': (residuals * 1000).tolist()}}
+    if extra:
+        calib.update(extra)
+    with open(path, 'w', encoding = 'utf8') as f:
+        json.dump(calib, f, ensure_ascii = False, indent = 4, default = str)
+    print('calibration of the collection objective vs Nz saved in ' + path + ' : slope ' + f'{calib["slope_obj_per_Nz"]:.4f}' +
+          ' mm of objective per mm of Nz, rms residual ' + f'{calib["rms_residual_um"]:.1f}' + ' µm (' + str(len(Nz)) + ' points, Nz ' +
+          f'{Nz.min():.3f}' + ' - ' + f'{Nz.max():.3f}' + ' mm)')
+    return calib
+
+
+def load_Nz_calib(path: str = NZ_CALIB_FILE) -> dict:
+    """Calibration of the collection objective vs Nz written by save_Nz_calib."""
+    with open(path, 'r', encoding = 'utf8') as f:
+        return json.load(f)
+
+
+def obj_shift_Nz(calib: dict, Nz_from: float, Nz_to: float) -> float:
+    """(mm) displacement of the collection objective that keeps the focus when the PI stage moves from Nz_from to Nz_to.
+    A warning is printed if Nz_to is outside the calibrated range (extrapolation of the fit)."""
+    low, high = calib['Nz_range_mm']
+    margin = 0.05 * (high - low)
+    if not low - margin <= Nz_to <= high + margin:
+        print('Warning, Nz = ' + f'{Nz_to:.3f}' + ' mm outside the calibration of the collection objective (' + f'{low:.3f}' +
+              ' - ' + f'{high:.3f}' + ' mm) : extrapolated')
+    coefs = np.asarray(calib['coefs'])
+    return float(np.polyval(coefs, Nz_to) - np.polyval(coefs, Nz_from))
+
+
+class ObjFollowNz:
+    """The collection objective follows the displacements of the PI stage along Nz (calibration NZ_CALIB_FILE).
+
+    Created when the image is focused (by hand or with the autofocus) at the current position of the PI stage : this
+    position and the one of the objective are the reference, the objective is then moved by obj_shift_Nz at each Nz.
+
+    Example:
+        follow = ObjFollowNz(obj_stage, Nz_ref = stage.read_position()[1])   # after the focus at the current Nz
+        follow.move(7.5)    # after stage.move_axis(axis = '2', array_to_move = [7.5]), before the acquisition
+        follow.back()       # objective back to its reference position
+    """
+
+    def __init__(self, obj_stage: CollectObjStage, Nz_ref: float, calib = None, verbose: bool = True):
+        """
+        Parameters
+        ----------
+        obj_stage : CollectObjStage
+            the stage of the collection objective (homed), at the focus for the position Nz_ref of the PI stage.
+        Nz_ref : float
+            (mm) current position of the PI stage along Nz (axis 2).
+        calib : dict or str
+            the calibration (load_Nz_calib) or the path of its file. The default is None : NZ_CALIB_FILE.
+        """
+        self.obj_stage = obj_stage
+        self.calib = load_Nz_calib(calib if isinstance(calib, str) else NZ_CALIB_FILE) if not isinstance(calib, dict) else calib
+        if not obj_stage.is_homed():
+            raise RuntimeError('ObjFollowNz : the stage of the collection objective is not homed')
+        self.Nz_ref = float(Nz_ref)
+        self.obj_ref = obj_stage.read_position()
+        self.log = []          # [{'Nz_mm', 'obj_target_mm', 'obj_mm'}] : moves done
+        self.log_path = None   # json file where log is written after each move (set by acquire)
+        if verbose:
+            print('ObjFollowNz : reference Nz = ' + f'{self.Nz_ref:.4f}' + ' mm, objective = ' + f'{self.obj_ref:.4f}' + ' mm, slope ' +
+                  f'{self.calib.get("slope_obj_per_Nz", float("nan")):.4f}' + ' (calibration of ' + str(self.calib.get('date', '?')) + ')')
+
+    def target(self, Nz: float) -> float:
+        """(mm) position of the objective for the position Nz of the PI stage."""
+        return self.obj_ref + obj_shift_Nz(self.calib, self.Nz_ref, float(Nz))
+
+    def move(self, Nz: float, verbose: bool = True) -> float:
+        """Move the objective to its position for Nz (reached from below, as the autofocus) ; returns the position."""
+        target = float(np.clip(self.target(Nz), TRAVEL_MM[0], TRAVEL_MM[1]))
+        self.obj_stage._approach(target)
+        position = self.obj_stage.read_position()
+        self.log.append({'Nz_mm': float(Nz), 'obj_target_mm': target, 'obj_mm': position, 'time': time.strftime('%Y-%m-%dT%H:%M:%S')})
+        if verbose:
+            print('collection objective : ' + f'{position:.4f}' + ' mm for Nz = ' + f'{float(Nz):.4f}' + ' mm (shift ' +
+                  f'{(target - self.obj_ref) * 1000:+.1f}' + ' µm from the reference)')
+        if self.log_path is not None:
+            self.save(self.log_path)
+        return position
+
+    def back(self):
+        """Objective back to its reference position (the PI stage back to Nz_ref)."""
+        self.obj_stage._approach(self.obj_ref)
+
+    def save(self, path: str):
+        with open(path, 'w', encoding = 'utf8') as f:
+            json.dump({'Nz_ref_mm': self.Nz_ref, 'obj_ref_mm': self.obj_ref, 'calib_file': NZ_CALIB_FILE,
+                       'calib_date': self.calib.get('date'), 'calib_coefs': self.calib.get('coefs'), 'moves': self.log},
+                      f, ensure_ascii = False, indent = 4)

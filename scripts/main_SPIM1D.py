@@ -22,7 +22,7 @@ from spas.cam_Andor_module import AndorCam
 from spas.PI_module import PIStage, stage_parameters
 from spas.shutter_TSC001_module import ThorlabsShutter
 from spas.flipping_mirror_MFF101_module import MFF
-from spas.stage_collect_obj_module import CollectObjStage
+from spas.stage_collect_obj_module import CollectObjStage, ObjFollowNz
 from spas.combiner_module import Combiner
 from spas.acquisition_SPIM1D import AcquisitionParameters, func_path, acquire, define_wavelengths_matrix, plot_spectrum
 from spas.reconstruction_SPIM1D import live_hadamard_reco, spatial_reco, had_exp_reco
@@ -205,6 +205,10 @@ else:
 #%% Acquire
 # time.sleep(20)
 combi_params = combi.get_params(verbose = True)   # read again : the lasers can be changed in the control window
+# collection objective moved with Nz before each acquisition (calibration main_SPIM1D_calib_collect-obj.py, scripts/collect_obj_vs_Nz_calib.json) :
+# reference = current positions of the PI stage and of the objective, the image must be focused at the current Nz
+follow_obj_Nz = True
+obj_follow = ObjFollowNz(obj_stage, Nz_ref = float(stage.read_position()[list(stage.axes).index('2')])) if follow_obj_Nz else None
 raw_data =  acquire(DMD                 = DMD,
                     DMD_params          = DMD_params,
                     cam_spat            = cam_spat,
@@ -225,7 +229,8 @@ raw_data =  acquire(DMD                 = DMD,
                     laser_switch        = {525: {473: 'ON', 561: 'OFF'}, 611: {473: 'OFF', 561: 'ON'}},
                     laser_wait_s        = 120,     # (s) stabilization of the lasers after a switch
                     skip_existing       = True,    # True : the spectral acquisitions already in raw_data are loaded, not acquired again (to complete an interrupted acquisition)
-                    spatial_lasers      = {473: 'ON', 561: 'ON'})   # lasers of the spatial images, None : left as after the spectral acquisitions
+                    spatial_lasers      = {473: 'ON', 561: 'ON'},   # lasers of the spatial images, None : left as after the spectral acquisitions
+                    obj_follow          = obj_follow)   # None : the collection objective does not move with Nz
 #%% Specral reconstruction
 from scipy import signal
 new_raw = np.zeros(raw_data.shape)   # median filter 3x3 on all the images : patterns, NA, Lc, Nz

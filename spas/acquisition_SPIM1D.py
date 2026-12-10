@@ -961,6 +961,192 @@ def scan_offsets(DMD, DMD_initial_memory, cam, cam_params, obj_stage, shutter, m
     return results
 
 
+def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, shutter, mirror, Nz, all_path,
+                  axis: str = '2', focus_pattern: int = 127, scan_mode: str = 'Walsh_sparse', Np: int = 128,
+                  pattern_thickness: int = 16, offset_vert: int = 0, offset_horz: int = 0,
+                  af_half_range: float = 0.2, af_step: float = 0.05, min_signal: float = 0.3, max_outside: int = 2,
+                  n_discard: int = 1, warmup_s: float = 5, settle_s: float = 0.5, go_back: bool = True,
+                  combi_params = None, object_name: str = '', description: str = '', verbose: bool = True) -> dict:
+    """Calibration of the collection objective vs Nz : the PI stage scans the fluorescent cuvette along Nz (its
+    thickness) and the collection objective is focused (autofocus) on the light sheet at each position.
+
+    The scan starts at the current position of the PI stage (inside the cuvette, image focused by hand or with the
+    autofocus) : autofocus there (reference), then the positions of Nz above it in increasing order, then the
+    stage comes back and does the positions below it in decreasing order. The autofocus of each position starts
+    from the focus extrapolated (straight line) from the 2 previous positions of the same side.
+    At each position, the signal of the light sheet (pattern 0 - pattern 1 : all ON - all OFF) is compared with the
+    one of the start : below min_signal of it, the light sheet is outside the cuvette (or in its wall), no autofocus ;
+    after max_outside such positions in a row, the rest of the side is skipped.
+
+    Parameters
+    ----------
+    DMD, DMD_initial_memory :
+        the DMD (init_DMD).
+    cam, cam_params : AndorCam, its parameters
+        camera of the images (cam_spat, snapshot mode : the DMD triggers it).
+    stage : PIStage
+        moved along axis ; obj_stage : CollectObjStage (homed).
+    shutter, mirror :
+        shutter and flipping mirror (set to cam.arm).
+    Nz : array
+        (mm) positions of the PI stage, e.g. np.round(np.arange(2, 12 + 1e-9, 0.25), 3) ; the positions outside the
+        travel range of the axis are removed.
+    all_path : func_path
+        images at the best focus in all_path.raw_data_path : <arm>_Nz_<Nz>mm_pat_<p>.npz (p = 0, 1, focus_pattern) ;
+        metadata in all_path.subfolder_path/metadata_scan_focus_Nz.json, written after each position.
+    axis : str
+        axis of the PI stage ('2' : the Nz of acquire).
+    focus_pattern : int
+        pattern of the autofocus (127 : finest Walsh function, negative, of Walsh_sparse 16 x 128).
+    scan_mode, Np, pattern_thickness, offset_vert, offset_horz :
+        patterns of the DMD, as play_one_pattern.
+    af_half_range, af_step : float
+        (mm) coarse scan of the autofocus (see CollectObjStage.autofocus), extended if the focus is at its edge.
+    min_signal : float
+        fraction of the signal of the start below which a position is outside the cuvette.
+    max_outside : int
+        positions outside the cuvette in a row after which the rest of the side is skipped.
+    n_discard : int
+        images discarded after each change of pattern.
+    warmup_s : float
+        (s) wait after the opening of the shutter ; settle_s : (s) wait after each move of the PI stage.
+    go_back : bool
+        the PI stage and the objective come back to their positions of the start.
+    combi_params : Combiner_Parameters
+        power and state of the lasers, saved in the metadata.
+
+    Returns
+    -------
+    results : dict
+        {Nz: {'Nz_measured_mm', 'inside', 'signal', 'predicted_mm', 'focus_mm', 'sharpness'}} ('focus_mm' None outside).
+    """
+    import datetime
+    from spas.DMD_module import play_one_pattern
+    from spas.stage_collect_obj_module import sharpness
+    i_axis = list(stage.axes).index(axis)
+    Nz = np.unique(np.round(np.atleast_1d(np.asarray(Nz, dtype = float)), 4))
+    (low, high) = (float(stage.pidevice.qTMN(axis)[axis]), float(stage.pidevice.qTMX(axis)[axis]))
+    if np.any((Nz < low) | (Nz > high)):
+        print('Warning, scan_focus_Nz : positions outside the travel range ' + str(low) + ' - ' + str(high) + ' mm removed')
+        Nz = Nz[(Nz >= low) & (Nz <= high)]
+    Nz_start = float(stage.read_position(verbose = False)[i_axis])
+    obj_start = obj_stage.read_position()
+    sides = [Nz[Nz > Nz_start + 1e-4], Nz[Nz < Nz_start - 1e-4][::-1]]   # above the start (increasing), below (decreasing)
+    arm = cam.arm
+    results = {}
+    t0 = time.time()
+    displayed = [None]
+
+    def show(p):
+        if displayed[0] == p:
+            return
+        DMD.Halt()
+        play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_params, pattern_to_display = 'gray_' + str(p),
+                         pattern_dim = '1D', scan_mode = scan_mode, Np = Np, pattern_thickness = pattern_thickness,
+                         offset_vert = offset_vert, offset_horz = offset_horz)
+        displayed[0] = p
+        for _ in range(n_discard):
+            cam.snap()
+
+    def snap(p, z):
+        show(p)
+        img = cam.snap()
+        if img.max() >= 2**cam.bit_depth() - 1:
+            print('!!!!! Warning, saturation : Nz = ' + Nz_str(z) + ' mm, pattern ' + str(p) + ' !!!!!')
+        np.savez(all_path.raw_data_path + '/' + arm + '_Nz_' + Nz_str(z) + 'mm_pat_' + str(p), img, allow_pickle = False)
+        return img
+
+    def signal(z):
+        """mean of (all ON - all OFF) : fluorescence of the light sheet in the cuvette."""
+        return float(snap(0, z).astype(np.float64).mean() - snap(1, z).astype(np.float64).mean())
+
+    def focus_at(z, predicted):
+        obj_stage._approach(float(np.clip(predicted, *obj_stage.travel)))
+        show(focus_pattern)
+        focus = float(obj_stage.autofocus(cam, half_range = af_half_range, step = af_step))
+        img = snap(focus_pattern, z)
+        return focus, sharpness(img)
+
+    def save_metadata(complete):
+        metadata = {'date': datetime.datetime.now().isoformat(timespec = 'seconds'),
+                    'type': 'scan_focus_Nz (focus of the collection objective vs Nz of the PI stage)',
+                    'object': object_name, 'description': description, 'arm': arm, 'axis': axis,
+                    'Nz_mm': Nz.tolist(), 'Nz_start_mm': Nz_start, 'objective_start_mm': obj_start, 'complete': complete,
+                    'pattern': {'scan_mode': scan_mode, 'Np': Np, 'pattern_thickness': pattern_thickness, 'focus_pattern': focus_pattern,
+                                'offset_vert': offset_vert, 'offset_horz': offset_horz,
+                                'offset_frame': 'pattern (diagonal steps, see spas.DMD_module.pattern_to_DMD_offsets)'},
+                    'autofocus': {'half_range_mm': af_half_range, 'step_mm': af_step},
+                    'min_signal': min_signal, 'max_outside': max_outside, 'n_discard': n_discard,
+                    'warmup_s': warmup_s, 'settle_s': settle_s,
+                    'results': {Nz_str(z): r for z, r in sorted(results.items())},
+                    'exposure_time_s': cam.get("ExposureTime"), 'total_time_s': round(time.time() - t0, 1),
+                    'camera': json.loads(cam_params.to_json()) if hasattr(cam_params, 'to_json') else None,
+                    'lasers': json.loads(combi_params.to_json()) if combi_params is not None else None}
+        with open(Path(all_path.subfolder_path) / 'metadata_scan_focus_Nz.json', 'w', encoding = 'utf8') as f:
+            json.dump(metadata, f, ensure_ascii = False, indent = 4, default = str)
+
+    print('scan_focus_Nz : ' + str(len(Nz)) + ' positions from ' + Nz_str(Nz[0]) + ' to ' + Nz_str(Nz[-1]) + ' mm (axis ' + axis +
+          '), start at ' + Nz_str(Nz_start) + ' mm : ' + str(len(sides[0])) + ' above, ' + str(len(sides[1])) + ' below')
+    mirror.set_position(arm, verbose = verbose)
+    try:
+        shutter.open()
+        time.sleep(warmup_s)
+        # reference : start position
+        signal_ref = signal(Nz_start)
+        if signal_ref <= 0:
+            raise RuntimeError('scan_focus_Nz : no signal at the start position (all ON - all OFF = ' + f'{signal_ref:.1f}' +
+                               ') : put the light sheet inside the fluorescent cuvette before the scan')
+        focus, sharp = focus_at(Nz_start, obj_start)
+        results[Nz_start] = {'Nz_measured_mm': Nz_start, 'inside': True, 'signal': signal_ref, 'predicted_mm': obj_start,
+                             'focus_mm': focus, 'sharpness': sharp}
+        save_metadata(False)
+        print('Nz = ' + Nz_str(Nz_start) + ' mm (start) : focus ' + f'{focus:.4f}' + ' mm, signal ' + f'{signal_ref:.1f}')
+        for side in sides:
+            done = [(Nz_start, focus)]   # inside positions of this side, from the start outwards
+            n_out = 0
+            for z in side:
+                if n_out >= max_outside:
+                    print('scan_focus_Nz : ' + str(max_outside) + ' positions outside the cuvette in a row, the side ends at ' +
+                          Nz_str(z) + ' mm')
+                    break
+                t_z = time.time()
+                stage.move_axis(axis = axis, array_to_move = [float(z)], verbose = False)
+                time.sleep(settle_s)
+                pos = float(stage.read_position(verbose = False)[i_axis])
+                s = signal(z)
+                if len(done) >= 2:
+                    (z1, f1), (z2, f2) = done[-2], done[-1]
+                    predicted = f2 + (f2 - f1) / (z2 - z1) * (z - z2)
+                else:
+                    predicted = done[-1][1]
+                inside = s >= min_signal * signal_ref
+                r = {'Nz_measured_mm': pos, 'inside': bool(inside), 'signal': s, 'predicted_mm': float(predicted),
+                     'focus_mm': None, 'sharpness': None}
+                if inside:
+                    n_out = 0
+                    r['focus_mm'], r['sharpness'] = focus_at(z, predicted)
+                    done.append((float(z), r['focus_mm']))
+                else:
+                    n_out += 1
+                results[float(z)] = r
+                save_metadata(False)
+                if verbose:
+                    print('Nz = ' + Nz_str(z) + ' mm (measured ' + str(round(pos, 4)) + ') : signal ' + f'{s:.1f}' + ' (' +
+                          f'{s / signal_ref:.0%}' + ' of the start), ' +
+                          ('focus ' + f'{r["focus_mm"]:.4f}' + ' mm (predicted ' + f'{predicted:.4f}' + ')' if inside else 'outside the cuvette') +
+                          ' (' + str(round(time.time() - t_z)) + ' s) [' + str(len(results)) + '/' + str(len(Nz) + 1) + ']')
+    finally:
+        shutter.close()
+        DMD.Halt()
+        save_metadata(all(float(z) in results for z in Nz))
+        if go_back:
+            stage.move_axis(axis = axis, array_to_move = [Nz_start], verbose = False)
+            obj_stage._approach(results[Nz_start]['focus_mm'] if Nz_start in results else obj_start)
+        print('scan_focus_Nz : ' + str(len(results)) + ' positions in ' + str(round(time.time() - t0)) + ' s, saved in ' +
+              all_path.subfolder_path)
+    return results
+
+
 def Nz_str(Nz: float) -> str:
     """Position Nz (mm) rounded to 3 decimals (1 µm) for the file names and metadata.json : 7.199999999999999 -> '7.2'."""
     return str(round(float(Nz), 3))
@@ -1303,7 +1489,8 @@ def acquire(DMD: ALP4,
             laser_wait_s: float = 120,
             skip_existing: bool = False,
             spatial_lasers: dict = None,
-            lasers_off: bool = True):
+            lasers_off: bool = True,
+            obj_follow = None):
     """
     
 
@@ -1359,6 +1546,11 @@ def acquire(DMD: ALP4,
     lasers_off: bool.
         True (default) : all the lasers of the combiner are switched OFF at the end of the acquisition, also after
         an error or an interruption (only if combi is given). False : the lasers are left as they are.
+    obj_follow: ObjFollowNz.
+        the collection objective follows the PI stage along Nz : moved by obj_follow.move(Nz) after each move of
+        the PI stage, before the acquisition (calibration of main_SPIM1D_calib_collect-obj, see
+        spas.stage_collect_obj_module.ObjFollowNz), its moves are saved in metadata_obj_follow_Nz.json.
+        The default is None : the objective does not move.
 
     Returns
     -------
@@ -1403,6 +1595,8 @@ def acquire(DMD: ALP4,
 
     if combi_params is None and combi is not None:
         combi_params = combi.get_params(verbose = True)
+    if obj_follow is not None:
+        obj_follow.log_path = str(Path(all_path.subfolder_path) / 'metadata_obj_follow_Nz.json')
     try:
         # position of the 3 axes of the PI stage, saved in the metadata (to come back to the same place)
         acquisition_params.stage_position = {'axis ' + axis + ' (' + stage.axes_labels.get(axis, '') + ')': float(pos)
@@ -1441,6 +1635,8 @@ def acquire(DMD: ALP4,
             print('\n')
             if any(existing_file(iNR, iLc, NA) is None for NA in range(acquisition_params.NAverages)):
                 stage.move_axis(axis = '2', array_to_move = [acquisition_params.Nz[iNR]], verbose = True)
+                if obj_follow is not None:   # focus of the collection objective for this Nz, before the acquisition
+                    obj_follow.move(acquisition_params.Nz[iNR])
             for NA in range(acquisition_params.NAverages):#tqdm(range(acquisition_params.NAverages)):
                 boucle = boucle + 1
                 if existing_file(iNR, iLc, NA) is not None:
@@ -1547,6 +1743,8 @@ def acquire(DMD: ALP4,
         for iNR in range(acquisition_params.NRepetitions):#tqdm(range(acquisition_params.NRepetitions)):
             iLc = 0
             stage.move_axis(axis = '2', array_to_move = [acquisition_params.Nz[iNR]], verbose = True)
+            if obj_follow is not None:   # focus of the collection objective for this Nz, before the acquisition
+                obj_follow.move(acquisition_params.Nz[iNR])
             
             if acquisition_arm == 'spatial':
                 cam_thread = CamThread(cam_spat, acquisition_params, DMD_params, all_path, iNR, iLc, NA, first_acqui, verbose)
