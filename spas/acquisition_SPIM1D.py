@@ -964,16 +964,26 @@ def scan_offsets(DMD, DMD_initial_memory, cam, cam_params, obj_stage, shutter, m
 def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, shutter, mirror, Nz, all_path,
                   axis: str = '2', focus_pattern: int = 127, scan_mode: str = 'Walsh_sparse', Np: int = 128,
                   pattern_thickness: int = 16, offset_vert: int = 0, offset_horz: int = 0,
-                  af_half_range: float = 0.2, af_step: float = 0.05, min_signal: float = 0.3, max_outside: int = 2,
+                  af_half_range: float = 0.2, af_step: float = 0.05, slope0: float = 0.0, min_signal: float = 0.3, max_outside: int = 2,
                   n_discard: int = 1, warmup_s: float = 5, settle_s: float = 0.5, go_back: bool = True,
+                  mode: str = 'linear', backlash_mm: float = 0.1,
                   combi_params = None, object_name: str = '', description: str = '', verbose: bool = True) -> dict:
-    """Calibration of the collection objective vs Nz : the PI stage scans the fluorescent cuvette along Nz (its
-    thickness) and the collection objective is focused (autofocus) on the light sheet at each position.
+    """Calibration of the collection objective vs Nz : the PI stage scans the cuvette along Nz (its thickness) and
+    the collection objective is focused (autofocus) on the light sheet at each position.
 
-    The scan starts at the current position of the PI stage (inside the cuvette, image focused by hand or with the
-    autofocus) : autofocus there (reference), then the positions of Nz above it in increasing order, then the
-    stage comes back and does the positions below it in decreasing order. The autofocus of each position starts
-    from the focus extrapolated (straight line) from the 2 previous positions of the same side.
+    The current position of the PI stage must be inside the cuvette, with the image focused by hand or with the
+    autofocus : autofocus there (reference of the signal and of the first prediction).
+
+    mode = 'linear' (default) : then the stage goes to Nz[0] (reached from below, backlash_mm) and does all the
+    positions in increasing order, from one edge of the cuvette to the other, in one direction : no return in the
+    middle of the scan (the scan of 2026-12-10 in 'center_out' had a jump of 156 µm between its two parts). The
+    reference of the start is not in the results. The first position is predicted with slope0 from the start.
+    Before the first position inside the cuvette, the positions outside it are skipped without ending the scan.
+
+    mode = 'center_out' (scan of 2026-12-10) : autofocus at the start (in the results), then the positions of Nz above it in increasing order, then the
+    stage comes back and does the positions below it in decreasing order. The objective is moved to the focus
+    extrapolated (straight line) from the 2 previous positions of the same side (slope0 from the start for the
+    first one), the signal is measured there, then the autofocus starts from it.
     At each position, the signal of the light sheet (pattern 0 - pattern 1 : all ON - all OFF) is compared with the
     one of the start : below min_signal of it, the light sheet is outside the cuvette (or in its wall), no autofocus ;
     after max_outside such positions in a row, the rest of the side is skipped.
@@ -992,7 +1002,8 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
         (mm) positions of the PI stage, e.g. np.round(np.arange(2, 12 + 1e-9, 0.25), 3) ; the positions outside the
         travel range of the axis are removed.
     all_path : func_path
-        images at the best focus in all_path.raw_data_path : <arm>_Nz_<Nz>mm_pat_<p>.npz (p = 0, 1, focus_pattern) ;
+        images in all_path.raw_data_path : <arm>_Nz_<Nz>mm_pat_<p>.npz (p = 0, 1 at the predicted focus, focus_pattern
+        at the best focus) ;
         metadata in all_path.subfolder_path/metadata_scan_focus_Nz.json, written after each position.
     axis : str
         axis of the PI stage ('2' : the Nz of acquire).
@@ -1002,6 +1013,9 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
         patterns of the DMD, as play_one_pattern.
     af_half_range, af_step : float
         (mm) coarse scan of the autofocus (see CollectObjStage.autofocus), extended if the focus is at its edge.
+    slope0 : float
+        (mm of objective per mm of Nz) expected slope, for the prediction of the first position of each side
+        (-0.27 measured with the fluorescent cuvette on 2026-12-10). The default is 0 : focus of the start.
     min_signal : float
         fraction of the signal of the start below which a position is outside the cuvette.
     max_outside : int
@@ -1019,6 +1033,7 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
     -------
     results : dict
         {Nz: {'Nz_measured_mm', 'inside', 'signal', 'predicted_mm', 'focus_mm', 'sharpness'}} ('focus_mm' None outside).
+        The reference of the start is in the metadata ('start').
     """
     import datetime
     from spas.DMD_module import play_one_pattern
@@ -1031,7 +1046,13 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
         Nz = Nz[(Nz >= low) & (Nz <= high)]
     Nz_start = float(stage.read_position(verbose = False)[i_axis])
     obj_start = obj_stage.read_position()
-    sides = [Nz[Nz > Nz_start + 1e-4], Nz[Nz < Nz_start - 1e-4][::-1]]   # above the start (increasing), below (decreasing)
+    if mode == 'linear':
+        sides = [Nz]                                                         # one edge to the other, increasing
+    elif mode == 'center_out':
+        sides = [Nz[Nz > Nz_start + 1e-4], Nz[Nz < Nz_start - 1e-4][::-1]]   # above the start (increasing), below (decreasing)
+    else:
+        raise ValueError("mode must be 'linear' or 'center_out'")
+    start = {}
     arm = cam.arm
     results = {}
     t0 = time.time()
@@ -1061,7 +1082,7 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
         return float(snap(0, z).astype(np.float64).mean() - snap(1, z).astype(np.float64).mean())
 
     def focus_at(z, predicted):
-        obj_stage._approach(float(np.clip(predicted, *obj_stage.travel)))
+        obj_stage._approach(float(np.clip(predicted, *obj_stage.travel)))   # already there, except at the start
         show(focus_pattern)
         focus = float(obj_stage.autofocus(cam, half_range = af_half_range, step = af_step))
         img = snap(focus_pattern, z)
@@ -1071,13 +1092,14 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
         metadata = {'date': datetime.datetime.now().isoformat(timespec = 'seconds'),
                     'type': 'scan_focus_Nz (focus of the collection objective vs Nz of the PI stage)',
                     'object': object_name, 'description': description, 'arm': arm, 'axis': axis,
-                    'Nz_mm': Nz.tolist(), 'Nz_start_mm': Nz_start, 'objective_start_mm': obj_start, 'complete': complete,
+                    'mode': mode, 'Nz_mm': Nz.tolist(), 'Nz_start_mm': Nz_start, 'objective_start_mm': obj_start, 'start': start,
+                    'complete': complete,
                     'pattern': {'scan_mode': scan_mode, 'Np': Np, 'pattern_thickness': pattern_thickness, 'focus_pattern': focus_pattern,
                                 'offset_vert': offset_vert, 'offset_horz': offset_horz,
                                 'offset_frame': 'pattern (diagonal steps, see spas.DMD_module.pattern_to_DMD_offsets)'},
-                    'autofocus': {'half_range_mm': af_half_range, 'step_mm': af_step},
+                    'autofocus': {'half_range_mm': af_half_range, 'step_mm': af_step, 'slope0': slope0},
                     'min_signal': min_signal, 'max_outside': max_outside, 'n_discard': n_discard,
-                    'warmup_s': warmup_s, 'settle_s': settle_s,
+                    'warmup_s': warmup_s, 'settle_s': settle_s, 'backlash_mm': backlash_mm,
                     'results': {Nz_str(z): r for z, r in sorted(results.items())},
                     'exposure_time_s': cam.get("ExposureTime"), 'total_time_s': round(time.time() - t0, 1),
                     'camera': json.loads(cam_params.to_json()) if hasattr(cam_params, 'to_json') else None,
@@ -1086,7 +1108,8 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
             json.dump(metadata, f, ensure_ascii = False, indent = 4, default = str)
 
     print('scan_focus_Nz : ' + str(len(Nz)) + ' positions from ' + Nz_str(Nz[0]) + ' to ' + Nz_str(Nz[-1]) + ' mm (axis ' + axis +
-          '), start at ' + Nz_str(Nz_start) + ' mm : ' + str(len(sides[0])) + ' above, ' + str(len(sides[1])) + ' below')
+          '), mode ' + mode + ', start at ' + Nz_str(Nz_start) + ' mm' +
+          (' : ' + str(len(sides[0])) + ' above, ' + str(len(sides[1])) + ' below' if mode == 'center_out' else ''))
     mirror.set_position(arm, verbose = verbose)
     try:
         shutter.open()
@@ -1097,15 +1120,21 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
             raise RuntimeError('scan_focus_Nz : no signal at the start position (all ON - all OFF = ' + f'{signal_ref:.1f}' +
                                ') : put the light sheet inside the fluorescent cuvette before the scan')
         focus, sharp = focus_at(Nz_start, obj_start)
-        results[Nz_start] = {'Nz_measured_mm': Nz_start, 'inside': True, 'signal': signal_ref, 'predicted_mm': obj_start,
-                             'focus_mm': focus, 'sharpness': sharp}
+        start.update({'Nz_mm': Nz_start, 'signal': signal_ref, 'focus_mm': focus, 'sharpness': sharp})
+        if mode == 'center_out':
+            results[Nz_start] = {'Nz_measured_mm': Nz_start, 'inside': True, 'signal': signal_ref, 'predicted_mm': obj_start,
+                                 'focus_mm': focus, 'sharpness': sharp}
         save_metadata(False)
         print('Nz = ' + Nz_str(Nz_start) + ' mm (start) : focus ' + f'{focus:.4f}' + ' mm, signal ' + f'{signal_ref:.1f}')
+        if mode == 'linear' and Nz[0] - backlash_mm >= low:
+            stage.move_axis(axis = axis, array_to_move = [float(Nz[0] - backlash_mm)], verbose = False)   # Nz[0] reached from below
         for side in sides:
-            done = [(Nz_start, focus)]   # inside positions of this side, from the start outwards
+            # inside positions of this side : from the start outwards (center_out), none yet (linear : the start is a reference only)
+            done = [(Nz_start, focus)] if mode == 'center_out' else []
+            inside_seen = mode == 'center_out'
             n_out = 0
             for z in side:
-                if n_out >= max_outside:
+                if n_out >= max_outside and inside_seen:
                     print('scan_focus_Nz : ' + str(max_outside) + ' positions outside the cuvette in a row, the side ends at ' +
                           Nz_str(z) + ' mm')
                     break
@@ -1113,17 +1142,22 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
                 stage.move_axis(axis = axis, array_to_move = [float(z)], verbose = False)
                 time.sleep(settle_s)
                 pos = float(stage.read_position(verbose = False)[i_axis])
-                s = signal(z)
                 if len(done) >= 2:
                     (z1, f1), (z2, f2) = done[-2], done[-1]
                     predicted = f2 + (f2 - f1) / (z2 - z1) * (z - z2)
+                elif done:
+                    predicted = done[-1][1] + slope0 * (z - done[-1][0])
                 else:
-                    predicted = done[-1][1]
+                    predicted = focus + slope0 * (z - Nz_start)   # from the reference of the start
+                # signal measured at the predicted focus (otherwise the image is blurred after a long move)
+                obj_stage._approach(float(np.clip(predicted, *obj_stage.travel)))
+                s = signal(z)
                 inside = s >= min_signal * signal_ref
                 r = {'Nz_measured_mm': pos, 'inside': bool(inside), 'signal': s, 'predicted_mm': float(predicted),
                      'focus_mm': None, 'sharpness': None}
                 if inside:
                     n_out = 0
+                    inside_seen = True
                     r['focus_mm'], r['sharpness'] = focus_at(z, predicted)
                     done.append((float(z), r['focus_mm']))
                 else:
@@ -1134,14 +1168,14 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
                     print('Nz = ' + Nz_str(z) + ' mm (measured ' + str(round(pos, 4)) + ') : signal ' + f'{s:.1f}' + ' (' +
                           f'{s / signal_ref:.0%}' + ' of the start), ' +
                           ('focus ' + f'{r["focus_mm"]:.4f}' + ' mm (predicted ' + f'{predicted:.4f}' + ')' if inside else 'outside the cuvette') +
-                          ' (' + str(round(time.time() - t_z)) + ' s) [' + str(len(results)) + '/' + str(len(Nz) + 1) + ']')
+                          ' (' + str(round(time.time() - t_z)) + ' s) [' + str(len(results)) + '/' + str(len(Nz) + (mode == 'center_out')) + ']')
     finally:
         shutter.close()
         DMD.Halt()
         save_metadata(all(float(z) in results for z in Nz))
         if go_back:
             stage.move_axis(axis = axis, array_to_move = [Nz_start], verbose = False)
-            obj_stage._approach(results[Nz_start]['focus_mm'] if Nz_start in results else obj_start)
+            obj_stage._approach(start.get('focus_mm', obj_start))
         print('scan_focus_Nz : ' + str(len(results)) + ' positions in ' + str(round(time.time() - t0)) + ' s, saved in ' +
               all_path.subfolder_path)
     return results

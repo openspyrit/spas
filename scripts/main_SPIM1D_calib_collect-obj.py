@@ -59,11 +59,18 @@ combi.init(model = 'combiner', SN = '2')
 position = stage.read_position(verbose = True)
 obj_stage.go_to_last_position(verbose = True)   # collection objective back to its position of the last session
 
-exc_lambda = 473 # (nm) 515 nm is absorbed by the fluorophore of the cuvette
-combi.set_power(exc_lambda, 20, unit = 'mW')   # laser (nm), power
+# sample : 'beads' (fluorescent beads 0.3 µm in agarose : same medium as the Drosophila legs, point objects for the autofocus)
+# or 'fluo-cuve' (uniform fluorescent cuvette, water : scan of 2026-12-10)
+sample = 'beads'
+settings = {'beads':     {'exc_lambda': 515, 'power_mW': 40, 'expos_time': 0.05, 'focus_pattern': 0,   'min_signal': 0.1},
+            'fluo-cuve': {'exc_lambda': 473, 'power_mW': 20, 'expos_time': 0.2,  'focus_pattern': 127, 'min_signal': 0.3}}[sample]
+# beads : 515 nm 40 mW, 0.05 s (12 / 19 beads saturated at 0.1 s on 2026-12-08) ; pattern 0 (whole light sheet) : the beads are lit everywhere
+# fluo-cuve : 473 nm (515 nm is absorbed by its fluorophore) ; pattern 127 (finest Walsh function) : fringes for the autofocus
+exc_lambda = settings['exc_lambda']   # (nm)
+combi.set_power(exc_lambda, settings['power_mW'], unit = 'mW')   # laser (nm), power
 combi.laser_on(exc_lambda)
 #%% setup Spatial Camera
-cam_spat_params = cam_spat.setup(expos_time  = 0.2,      # (s) no saturation on pattern 0 (all the light sheet ON)
+cam_spat_params = cam_spat.setup(expos_time  = settings['expos_time'],   # (s) no saturation on pattern 0 (all the light sheet ON)
                                  gain        = 1,        # 1 or 2
                                  width       = 2048,     # max = 2048
                                  height      = 2048,     # max = 2048
@@ -73,8 +80,9 @@ cam_spat_params = cam_spat.setup(expos_time  = 0.2,      # (s) no saturation on 
                                  binningY    = 1,        # int < 2048
                                  encodPix    = 12,       # 12 or 16 bit
                                  snapshot    = True)     # True : one image per pattern
-#%% display spatial camera in continous mode : light sheet in the middle of the cuvette (PI stage axis 2), focus by hand or with the AUTOFOCUS button
-# the scan starts from this position : the light sheet must be inside the cuvette and the image roughly focused
+#%% display spatial camera in continous mode : light sheet inside the cuvette (PI stage axis 2), focus by hand or with the AUTOFOCUS button
+# this position is the reference (signal, first prediction of the focus) : the light sheet must be inside the cuvette and the image focused.
+# Read here the positions Nz of the two inner edges of the cuvette (Nz_min, Nz_max of the next cell) : the signal disappears beyond them
 x_win, y_win = cam_spat.display_below_profile()
 combi.control(x = x_win, y = y_win)   # control of the lasers : below the profile, on the left
 mirror.set_position('spatial', verbose = True)
@@ -82,22 +90,24 @@ shutter.open()
 stage.stage_adjustment(obj_stage = obj_stage, cam = cam_spat, x = x_win + combi.control_window_size()[0], y = y_win + combi.control_window_size()[1] + 20,
                        align = 'right')   # below the control of the lasers, on the right
 time.sleep(1)
-play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, pattern_to_display = 'gray_127',
+play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, pattern_to_display = 'gray_' + str(settings['focus_pattern']),
                  pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
                  offset_vert = 0, offset_horz = 0)
 cam_spat.display(display_max = True, display_profile = True)
 DMD.Halt()
 shutter.close()
 combi_params = combi.get_params(verbose = True)
-#%% Scan of the cuvette along Nz : autofocus of the collection objective at each position
-Nz_start          = float(stage.read_position(verbose = True)[list(stage.axes).index('2')])
-Nz_half_range     = 7.0      # (mm) scan from Nz_start - Nz_half_range to Nz_start + Nz_half_range : more than the cuvette,
-                             # each side stops after max_outside positions outside the cuvette
-Nz_step           = 0.5      # (mm)
-Nz                = np.round(np.arange(Nz_start - Nz_half_range, Nz_start + Nz_half_range + Nz_step / 2, Nz_step), 3)
+#%% Scan of the cuvette along Nz, from one edge to the other in one direction : autofocus of the collection objective at each position
+# linear scan : the stage goes to Nz_min and the positions are done in increasing order up to Nz_max (no return in the middle :
+# the center_out scan of 2026-12-10 had a jump of 156 µm between its two parts)
+Nz_start          = float(stage.read_position(verbose = True)[list(stage.axes).index('2')])   # reference (inside the cuvette, focused)
+Nz_min            = 3.5      # (mm) slightly beyond the inner edges of the cuvette (fluorescent cuvette of 2026-12-10 : edge between 3.5 and 4.0,
+Nz_max            = 15.0     # (mm) other edge beyond 14.5) : the positions outside are skipped, the scan ends after max_outside of them
+Nz_step           = 0.25     # (mm)
+Nz                = np.round(np.arange(Nz_min, Nz_max + Nz_step / 2, Nz_step), 3)
 pattern_thickness = 16       # rows of the light sheet on the DMD
 Np                = 128
-object_name       = 'fluo-cuve'
+object_name       = 'billes-agarose' if sample == 'beads' else 'fluo-cuve'
 data_folder       = time.strftime('%Y-%m-%d') + '_calib_collect_obj'
 data_name         = ('obj_' + object_name + '_source_laser-' + str(exc_lambda) + 'nm_Walsh_sparse_' + str(pattern_thickness) + 'x' + str(Np) +
                      '_Nz_step_' + str(Nz_step) + 'mm_ti_' + str(round(cam_spat_params.exposure_time_μs / 1000)) + 'ms')
@@ -106,25 +116,31 @@ combi_params = combi.get_params(verbose = True)    # read again : the lasers can
 if not all_path.aborted:
     results = scan_focus_Nz(DMD, DMD_initial_memory, cam_spat, cam_spat_params, stage, obj_stage, shutter, mirror, Nz, all_path,
                             axis              = '2',
-                            focus_pattern     = 127,     # finest Walsh function (negative) : autofocus
+                            mode              = 'linear',   # Nz_min -> Nz_max in one direction ('center_out' : from the start, one side then the other)
+                            backlash_mm       = 0.1,     # (mm) Nz_min reached from below
+                            focus_pattern     = settings['focus_pattern'],   # pattern of the autofocus : 0 (beads), 127 (fluorescent cuvette)
                             scan_mode         = 'Walsh_sparse', Np = Np, pattern_thickness = pattern_thickness,
                             offset_vert       = 0, offset_horz = 0,
                             af_half_range     = 0.2,     # (mm) coarse scan of the autofocus around the predicted focus, extended if the best focus is at its edge
                             af_step           = 0.05,    # (mm) its step (fine scan : step / 5)
-                            min_signal        = 0.3,     # signal (pattern 0 - pattern 1) < 30 % of the one of the start : outside the cuvette
-                            max_outside       = 2,       # positions outside the cuvette in a row : end of the side
+                            slope0            = -0.26,   # (mm / mm) expected slope, prediction of the first position (-0.2745 fluorescent cuvette 2026-12-10, -0.250 expected for water / agar)
+                            min_signal        = settings['min_signal'],   # signal (pattern 0 - pattern 1) < min_signal x the one of the start : outside the cuvette
+                            max_outside       = 2,       # positions outside the cuvette in a row (after the first one inside) : end of the scan
                             n_discard         = 1,       # images discarded after each change of pattern
                             warmup_s          = 5,       # (s) after the opening of the shutter
                             settle_s          = 0.5,     # (s) after each move of the PI stage
                             go_back           = True,    # PI stage and objective back to the start
                             combi_params      = combi_params,
                             object_name       = object_name,
-                            description       = 'Calibration of the focus of the collection objective vs Nz of the PI stage : fluorescent cuvette scanned along Nz, laser ' +
-                                                str(exc_lambda) + ' nm, Walsh_sparse ' + str(pattern_thickness) + 'x' + str(Np) + ', autofocus on the pattern 127.')
+                            description       = 'Calibration of the focus of the collection objective vs Nz of the PI stage : ' +
+                                                ('fluorescent beads 0.3 µm in agarose' if sample == 'beads' else 'fluorescent cuvette (water)') +
+                                                ' scanned along Nz from one edge to the other (linear), laser ' + str(exc_lambda) + ' nm, Walsh_sparse ' +
+                                                str(pattern_thickness) + 'x' + str(Np) + ', autofocus on the pattern ' + str(settings['focus_pattern']) + '.')
 #%% Analysis : fit of the focus vs Nz and calibration file spas/scripts/collect_obj_vs_Nz_calib.json
 def analyse_scan_focus_Nz(folder, deg = 1, n_sigma = 4, save = True, show = True):
     """Fit of the best focus of the objective vs Nz (scan_focus_Nz), the outliers (failed autofocus : residual > n_sigma
-    robust standard deviations) are removed. save : calibration written in NZ_CALIB_FILE and copied in folder.
+    robust standard deviations) are removed. save : calibration written in NZ_CALIB_FILE and copied in folder, the previous
+    calibration is kept in folder (previous_collect_obj_vs_Nz_calib.json).
     Returns the calibration (dict, see save_Nz_calib) and the mask of the points kept."""
     meta = json.load(open(os.path.join(folder, 'metadata_scan_focus_Nz.json'), encoding = 'utf8'))
     pts = [(float(z), r['focus_mm'], r['sharpness'], r['signal']) for z, r in meta['results'].items() if r['inside'] and r['focus_mm'] is not None]
@@ -146,11 +162,15 @@ def analyse_scan_focus_Nz(folder, deg = 1, n_sigma = 4, save = True, show = True
           str(len(out)) + ' positions outside')
     calib = None
     if save:
+        if os.path.isfile(NZ_CALIB_FILE):   # calibration in service before this one
+            shutil.copy(NZ_CALIB_FILE, os.path.join(folder, 'previous_' + os.path.basename(NZ_CALIB_FILE)))
         calib = save_Nz_calib(z[keep], f[keep], Nz_ref = meta['Nz_start_mm'], deg = deg,
                               extra = {'object': meta['object'], 'acquisition_folder': folder, 'arm': meta['arm'],
                                        'pattern': meta['pattern'], 'autofocus': meta['autofocus'],
                                        'outliers_Nz_mm': z[~keep].tolist()})
         shutil.copy(NZ_CALIB_FILE, os.path.join(folder, os.path.basename(NZ_CALIB_FILE)))
+    slope = np.polyfit(z[keep], f[keep], deg)[-2]
+    print(f'slope {slope:.4f} mm of objective per mm of Nz ; expected for water / agar (n = 1.334) : -0.250 ; fluorescent cuvette 2026-12-10 : -0.2745')
     if show:
         coefs = np.polyfit(z[keep], f[keep], deg)
         zz = np.linspace(z.min(), z.max(), 200)
@@ -182,7 +202,7 @@ if not all_path.aborted:
 Nz_check = [Nz_start - 3, Nz_start + 3, Nz_start]   # (mm) inside the cuvette
 obj_follow = ObjFollowNz(obj_stage, Nz_ref = float(stage.read_position()[list(stage.axes).index('2')]))
 mirror.set_position('spatial', verbose = True)
-play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, pattern_to_display = 'gray_127',
+play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, pattern_to_display = 'gray_' + str(settings['focus_pattern']),
                  pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
                  offset_vert = 0, offset_horz = 0)
 shutter.open()
