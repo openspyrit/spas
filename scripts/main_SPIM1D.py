@@ -25,7 +25,7 @@ from spas.flipping_mirror_MFF101_module import MFF
 from spas.stage_collect_obj_module import CollectObjStage, ObjFollowNz
 from spas.combiner_module import Combiner
 from spas.acquisition_SPIM1D import AcquisitionParameters, func_path, acquire, define_wavelengths_matrix, plot_spectrum
-from spas.reconstruction_SPIM1D import live_hadamard_reco, spatial_reco, had_exp_reco
+from spas.reconstruction_SPIM1D import spatial_reco, had_exp_reco
 from spas.visualization_SPIM1D import plot_acqui, plot_fusion_2D
 from spas.transfer_data_to_girder import transfer_data_SPIM1D
 #%% Initialize hardware
@@ -60,7 +60,7 @@ combi.laser_on(exc_lambda)
 offset_vert = 0   # (diagonal steps) shift of the light sheet along itself (along its Np elements), > 0 : up
 offset_horz = 0   # (diagonal steps) shift of the light sheet across itself (along Nz, ~8.9 µm per step in the sample), > 0 : to the right
 #%% setup Spatial Camera
-cam_spat_params = cam_spat.setup(expos_time  = 0.1,  # (s)
+cam_spat_params = cam_spat.setup(expos_time  = 1.5,  # (s)
                                  gain        = 1,        # 1 or 2                              
                                  width       = 2048,     # max = 2048
                                  height      = 2048,     # max = 2048
@@ -101,7 +101,7 @@ spectrograph_params = spectrograph.setup(grating_nbr =   1,  print_select   = Tr
                                          input_port  = None,                         # 'direct' or 'side', None : not changed
                                          output_port = None, print_ports  = True)    # 'direct' or 'side', None : not changed
 #%% setup Spectral Camera
-cam_spec_params = cam_spec.setup(expos_time  = 5,        # (s)
+cam_spec_params = cam_spec.setup(expos_time  = 4,        # (s)
                                  gain        = 1,        # 1 or 2                              
                                  width       = 2048,     # max = 2048
                                  height      = 2048,     # max = 2048
@@ -141,12 +141,12 @@ position = stage.read_position(verbose = True)
 setup_version            = 'setup_v1.0'
 collection_access        = 'public' #'private'#
 Np                       = 256      # Number of pixels in one dimension of the image (image: Np*Np)
-Nz                       = np.linspace(7.4,7.65,26)#np.array([position[1]])# to move the stage to acquire the third spatial dimension
+Nz                       = np.linspace(7.2,7.5,4)#np.array([position[1]])# to move the stage to acquire the third spatial dimension
 pattern_thickness        = 16
 ti                       = cam_spec_params.exposure_time_μs / 1000 # Integration time of the spectral camera
 NAverages                = 1        # Number of avegare (the acquisition is accumulated before moving the grating)
 NRepetitions             = len(Nz)        # Number of repetitions (grating change after that, the acquisition is repeated)
-Lc                       = [(spectrograph_params.position, spectrograph_params.grating.current_grating_nbr)]#[(525, 1), (611, 1)]#, (630, 1), (600, 1), (630, 1), (660, 1), (690, 1), (720, 1)]#, (922, 1), (927, 1)] # [(0, 1), (780, 1), (785, 1), (795, 1), (805, 1), (810, 1)] #[(0, 1), (676, 1), (686, 1), (696, 1), (706, 1), (716, 1)] #[(0, 1), (557, 1), (567, 1), (577, 1), (587, 1), (597, 1)] #[(0, 1), (526, 1), (536, 1), (546, 1), (556, 1), (566, 1)] #[(0, 1), (416, 1), (426, 1), (436, 1), (446, 1), (456, 1)] ##, (832, 2), (852, 2), (872, 2), (892, 2), (912, 2), (932, 2), (952, 2), (972, 2), (992, 2)]## # a vector containig the central wavelength following by the grating number
+Lc                       = [(525, 1), (611, 1)]#[(spectrograph_params.position, spectrograph_params.grating.current_grating_nbr)]#, (630, 1), (600, 1), (630, 1), (660, 1), (690, 1), (720, 1)]#, (922, 1), (927, 1)] # [(0, 1), (780, 1), (785, 1), (795, 1), (805, 1), (810, 1)] #[(0, 1), (676, 1), (686, 1), (696, 1), (706, 1), (716, 1)] #[(0, 1), (557, 1), (567, 1), (577, 1), (587, 1), (597, 1)] #[(0, 1), (526, 1), (536, 1), (546, 1), (556, 1), (566, 1)] #[(0, 1), (416, 1), (426, 1), (436, 1), (446, 1), (456, 1)] ##, (832, 2), (852, 2), (872, 2), (892, 2), (912, 2), (932, 2), (952, 2), (972, 2), (992, 2)]## # a vector containig the central wavelength following by the grating number
 # array_to_move            = np.linspace(1, 10, 10, endpoint=True)
 zoom                     = 1        # Numerical zoom applied in the DMD
 xw_offset                = 128      # Default = 128
@@ -155,8 +155,8 @@ pattern_compression      = 1
 pattern_dim              = '1D'
 scan_mode                = 'Walsh_sparse'  #'Walsh_inv' #'Raster_inv' #'Raster' #
 source                   = 'lasers-473-561nm'#white_LED'#'No source'#'White_Zeiss_lamp'#'Thorlabs_White_halogen_lamp'#'HG-1_Oceanoptics'#No-light'#'Bioblock'#'Laser_405nm_1.2W_A_0.14'#'''#' + white LED might'#
-object_name              = 'cuve_n1-leg_n3_3D'#'fluo_µsphere-gel-bin10' #'cuve-fluo'#
-data_folder_name         = '2026-12-04_Drosophila'#'2026-12-01_cuve-fluo'#'Patient-69_exvivo_LGG_BU'
+object_name              = 'cuve_n2-leg_n1_3D'#'fluo_µsphere-gel-bin10' #'cuve-fluo'#
+data_folder_name         = time.strftime('%Y-%m-%d') + '_Drosophila'#'2026-12-01_cuve-fluo'#'Patient-69_exvivo_LGG_BU'
 data_name                = 'obj_' + object_name + '_source_' + source + '_Lc_' + str(Lc[0][0]) + 'nm_Gr_' + str(Lc[0][1]) + '_' + scan_mode + '_im_'+str(pattern_thickness)+'x'+str(Np)+'_ti_'+str(round(ti))+'ms_zoom_x'+str(zoom)
 
 all_path = func_path(data_folder_name, data_name, ask_overwrite = False)
@@ -172,7 +172,7 @@ if all_path.aborted == False:
     object               = object_name
     filter               = 'Notch filter at 473+/-12.5, 561+/-9 nm' #+ OD=0.3',''No filter',#'linear colored filter',#'Orange filter (600nm)',#'Dichroic_420nm',#'HighPass_500nm + LowPass_750nm + Dichroic_560nm',#'BandPass filter 560nm Dl=10nm',#'None', # + , #'Nothing',#'Diffuser + HighPass_500nm + LowPass_750nm',##'Microsope objective x40',#'' linear colored filter + OD#0',#'Nothing',#
     # description          = 'cuve of fluo to see if correction field intensity is ok'
-    description          = 'Sample: 5–6 Drosophila melanogaster legs with GFP and RFP fluoresence in muscles. Wavelength vector calibrated with the HG-1 lamp (spectral_calib_SPIM1D). Optical setup: DMD -- 90mm --> Lens(f=100) -- 110mm --> objx4 -- 18mm --> sample.' 
+    description          = 'Sample: 5–6 Drosophila melanogaster legs with GFP and RFP fluoresence in muscles. Optical setup: DMD -- 90mm --> Lens(f=100) -- 110mm --> objx4 -- 18mm --> sample.' 
     
     acquisition_params = AcquisitionParameters(pattern_compression = pattern_compression, pattern_dimension_x = pattern_thickness, pattern_dimension_y = Np, 
                                                zoom = zoom, xw_offset = xw_offset, yh_offset = yh_offset, mask_index = mask_index, 
@@ -231,17 +231,8 @@ raw_data =  acquire(DMD                 = DMD,
                     skip_existing       = True,    # True : the spectral acquisitions already in raw_data are loaded, not acquired again (to complete an interrupted acquisition)
                     spatial_lasers      = {473: 'ON', 561: 'ON'},   # lasers of the spatial images, None : left as after the spectral acquisitions
                     obj_follow          = obj_follow)   # None : the collection objective does not move with Nz
-#%% Specral reconstruction
-from scipy import signal
-new_raw = np.zeros(raw_data.shape)   # median filter 3x3 on all the images : patterns, NA, Lc, Nz
-for idx in np.ndindex(raw_data.shape[2:]):
-    new_raw[(slice(None), slice(None)) + idx] = signal.medfilt2d(raw_data[(slice(None), slice(None)) + idx].astype(float), kernel_size=3)
-
-had_reco_all = live_hadamard_reco(new_raw, acquisition_params)
 #%% Spatial reconstruction
 spatial_acqui = spatial_reco(acquisition_params, all_path)
-#%% Plot Spatial and had reconstruction
-plot_acqui(had_reco_all, spatial_acqui, acquisition_params, all_path)#, med_filt = True)
 #%% Reconstruction with the experimental matrix H_exp (main_SPIM1D_light-sheet_calib.py) of the laser(s) used
 # pseudo-inverse of H_exp[i, x] = I(x) * h_i(x) : hyperspectral cube with the illumination of the light sheet corrected (see had_exp_reco)
 had_exp_reco_all = had_exp_reco(raw_data, acquisition_params, combi_params, all_path,
