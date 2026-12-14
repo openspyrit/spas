@@ -18,6 +18,7 @@ import warnings
 import ctypes as ct
 import os
 import imageio.v3 as iio
+from types import SimpleNamespace
 
 ##### DLL for the DMD
 try:
@@ -25,50 +26,12 @@ try:
     from ALP4 import ALP_FIRSTFRAME, ALP_LASTFRAME
     from ALP4 import ALP_AVAIL_MEMORY, ALP_DEV_DYN_SYNCH_OUT1_GATE, tAlpDynSynchOutGate
     # print('ALP4 is imported')
-except:
-    class ALP4:
-        pass
+except ImportError:
+    class ALP4:          # ALP4 not installed : the module can be imported (metadata, tests), the DMD cannot be used
+        ALP4 = None
 
 from spas.acquisition_SPIM1D import AcquisitionParameters
 
-
-# connect to the DMD
-def init_DMD(dmd_lib_version: str = '4.2') -> Tuple[ALP4, int]:
-    """Initialize a DMD and clean its allocated memory from a previous use.
-    
-    Args:
-        dmd_lib_version [str]: the version of the DMD library
-
-    Returns:
-        Tuple[ALP4, int]: Tuple containing initialized DMD object and DMD
-        initial available memory.
-    """
-
-    # Initializing DMD
-    stop_init = False
-    if dmd_lib_version == '4.1':
-        print('dmd lib version = ' + dmd_lib_version + ' not installed, please, install it at the location : "lib/alpV41"')
-        stop_init = True
-    elif dmd_lib_version == '4.2':
-        dll_path = Path(__file__).parent.parent.joinpath('lib/alpV42').__str__()
-        DMD = ALP4.ALP4(version='4.2',libDir=dll_path)
-    elif dmd_lib_version == '4.3':
-        dll_path = Path(__file__).parent.parent.joinpath('lib/alpV43').__str__()
-        DMD = ALP4.ALP4(version='4.3',libDir=dll_path)
-    else:
-        print('unknown version of dmd library')
-        stop_init = True
-        
-    if stop_init == False:
-        DMD.Initialize(DeviceNum=None)
-    
-        #print(f'DMD initial available memory: {DMD.DevInquire(ALP_AVAIL_MEMORY)}')
-        print('DMD connected')
-    
-        return DMD, DMD.DevInquire(ALP_AVAIL_MEMORY)
-    else:
-        print('DMD initialisation aborted')
-        
 
 # create the class DMDParameters
 class DMDTypes(IntEnum):
@@ -753,44 +716,101 @@ def setup_timings(DMD: ALP4.ALP4,
     DMD_params.update_sequence_parameters(add_illumination_time, DMD=DMD)
 
 
-def change_patterns(DMD: ALP4.ALP4, 
-                    acquisition_params: AcquisitionParameters, 
-                    zoom: int = 1, 
-                    xw_offset: int = 0, 
-                    yh_offset: int = 0,
-                    force_change: bool = False
-                    ):
-    """
-    Delete patterns in the memory of the DMD in the case where the zoom or (x,y) offset change
-    
-    DMD (ALP4):
-        Connected DMD.
-    acquisition_params (AcquisitionParameters):
-        Acquisition related metadata object. User must partially fill up
-        with pattern_compression, pattern_dimension_x, pattern_dimension_y,
-        zoom, x and y offest of patterns displayed on the DMD.    
-    zoom (int):
-        digital zoom. Deafult is x1. 
-    xw_offset (int):
-        offset int he width direction of the patterns for zoom > 1. 
-        Default is 0. 
-    yh_offset (int):
-        offset int he height direction of the patterns for zoom > 1. 
-        Default is 0.
-    force_change (bool):
-        to force the changement of the pattern sequence. Default is False.
-    """
-    
-    if acquisition_params.zoom != zoom or acquisition_params.xw_offset != xw_offset or acquisition_params.yh_offset != yh_offset or force_change == True:
-        if (DMD.Seqs):
-            DMD.FreeSeq()
+# DMD types of the known models (model given to VialuxDMD.init -> type read from the device)
+DMD_MODELS = {'V-7000': DMDTypes.ALP_DMDTYPE_XGA_07A}
 
-def setup_DMD(DMD: ALP4,
-              DMD_initial_memory: int, 
+
+class VialuxDMD:
+    """Class that controls the ViALUX DMD (ALP4 library).
+
+    Example:
+        dmd = VialuxDMD()
+        dmd.init(model = 'V-7000', SN = '13455')
+        dmd.play_one_pattern(cam_Par = cam_spat_params, pattern_to_display = 'gray_0', ...)   # one pattern in loop
+        dmd.halt()
+        dmd.change_patterns(acquisition_params, zoom, xw_offset, yh_offset)
+        DMD_params = dmd.setup(acquisition_params, integration_time = ti, add_illumination_time = 30000)
+        dmd.run(loop = False)    # the whole sequence once (acquire)
+        dmd.halt()
+        dmd.disconnect()
+
+    Attributes:
+        device (ALP4.ALP4): the ALP4 object of the library (None when not connected).
+        initial_memory (int): memory available in the DMD after its initialization.
+        params (DMDParameters): parameters of the last setup / play_one_pattern.
+    """
+
+    def __init__(self):
+
+        self.device = None
+        self.model = None
+        self.serial_number = None
+        self.lib_version = None
+        self.initial_memory = None
+        self.params = None
+
+
+    def init(self, model: str = 'V-7000', SN: str = '', lib_version: str = '4.3'):
+        """
+        Connect the DMD (first ALP device available) and read its available memory.
+
+        Parameters
+        ----------
+        model : str
+            the model of the DMD, its DMD type (DMD_MODELS) is compared to the one read from the device
+            (a warning only). The default is 'V-7000' (DMD XGA 0.7").
+        SN : str
+            the serial number of the ALP device (ALP_DEVICE_NUMBER, 13455 for the SPIM). If it is not the one of
+            the DMD connected, the DMD is released and an error is raised. '' : not checked.
+        lib_version : str
+            version of the ALP library : '4.2' or '4.3' (dll in lib/alpV42 or lib/alpV43). The default is '4.3'.
+        """
+        if lib_version not in ('4.2', '4.3'):
+            raise ValueError('DMD library version ' + lib_version + ' unknown or not installed (lib/alpV' +
+                             lib_version.replace('.', '') + '), versions available : 4.2, 4.3')
+        dll_path = str(Path(__file__).parent.parent.joinpath('lib/alpV' + lib_version.replace('.', '')))
+        device = ALP4.ALP4(version = lib_version, libDir = dll_path)
+        try:
+            device.Initialize(DeviceNum = None)
+        except Exception as e:
+            raise RuntimeError('DMD not connected (' + str(e) + '). Check that it is switched on and that another ' +
+                               'Python kernel does not use it.') from e
+
+        device_number = str(device.DevInquire(ALP4.ALP_DEVICE_NUMBER))
+        if SN != '' and device_number != str(SN):
+            device.Free()
+            raise RuntimeError('the DMD connected is the SN ' + device_number + ', not the SN ' + str(SN) + ' : DMD released')
+
+        dmd_type = device.DevInquire(ALP4.ALP_DEV_DMDTYPE)
+        if model in DMD_MODELS and dmd_type != DMD_MODELS[model]:
+            try:
+                type_name = DMDTypes(dmd_type).name
+            except ValueError:
+                type_name = str(dmd_type)
+            print('Warning, the DMD SN = ' + device_number + ' is a ' + type_name + ', not a ' + model +
+                  ' (' + DMD_MODELS[model].name + ')')
+        elif model not in DMD_MODELS:
+            print('Warning, DMD model ' + model + ' unknown (known models : ' + ', '.join(DMD_MODELS) + '), type not checked')
+
+        self.device = device
+        self.model = model
+        self.serial_number = device_number
+        self.lib_version = lib_version
+        self.initial_memory = device.DevInquire(ALP_AVAIL_MEMORY)
+        print('DMD ' + model + ', SN = ' + device_number + ' connected')
+
+
+    def _check_connected(self):
+
+        if self.device is None:
+            raise RuntimeError('DMD not connected, call init first')
+
+
+    def setup(self,
               acquisition_params: AcquisitionParameters,
-              integration_time: float = 1, 
+              integration_time: float = 1,
               integration_delay: int = 0,
-              DMD_output_synch_pulse_delay: int = 0, 
+              DMD_output_synch_pulse_delay: int = 0,
               add_illumination_time: int = 10000,
               dark_phase_time: int = 44,
               DMD_trigger_in_delay: int = 0,
@@ -798,231 +818,208 @@ def setup_DMD(DMD: ALP4,
               loop: bool = False,
               offset_vert: int = 0,
               offset_horz: int = 0
-              ) -> Tuple[DMDParameters]:
-    """Setup everything needed to start an acquisition.
+              ) -> DMDParameters:
+        """Send the patterns and the timings to the DMD, must be called before every acquisition.
 
-    Sets all parameters for DMD, spectrometer, DMD patterns and DMD timings.
-    Must be called before every acquisition.
+        Args:
+            acquisition_params (AcquisitionParameters):
+                Acquisition related metadata object. User must partially fill up
+                with pattern_compression, pattern_dimension_x, pattern_dimension_y,
+                zoom, offsets, pattern_order_source, pattern_source, pattern_prefix.
+                pattern_amount and patterns are set here.
+            integration_time (float):
+                (ms) exposure time of the camera. Default is 1 ms.
+            integration_delay (int):
+                (µs) delay of the start of the integration after the trigger. Default is 0 us.
+            DMD_output_synch_pulse_delay (int):
+                (µs) time between start of the frame synch output pulse and the start of the pattern
+                display (in master mode). Default is 0 us.
+            add_illumination_time (int):
+                (µs) time added to the exposure time of the camera to define the picture time of the DMD.
+                It must be longer than the readout time of the camera (24.6 ms for the Zyla at 100 MHz on
+                2048 rows). Default is 10000 us.
+            dark_phase_time (int):
+                (µs) time taken by the DMD mirrors to completely tilt. Minimum time for XGA type DMD is 44 us.
+                Default is 44 us.
+            DMD_trigger_in_delay (int):
+                (µs) time between the incoming trigger edge and the start of the pattern display on DMD
+                (slave mode). Default is 0 us.
+            pattern_to_display (str):
+                only with loop = True : 'white', 'black' or 'gray_<index>' (index in the pattern order).
+                Default is 'white'.
+            loop (bool):
+                to project one pattern continuously (AlpProjStartCont). Default is False.
+            offset_vert, offset_horz (int):
+                shift of the patterns in the frame of the pattern (see pattern_to_DMD_offsets). Default is 0.
 
-    Args:
-        spectrometer (Avantes):
-            Connected spectrometer (Avantes object).
-        DMD (ALP4):
-            Connected DMD.
-        DMD_initial_memory (int):
-            Initial memory available in DMD after initialization.
-        metadata (MetaData):
-            Metadata concerning the experiment, paths, file inputs and file 
-            outputs. Must be created and filled up by the user.
-        acquisition_params (AcquisitionParameters):
-            Acquisition related metadata object. User must partially fill up
-            with pattern_compression, pattern_dimension_x, pattern_dimension_y.
-        start_pixel (int):
-            Initial pixel data received from spectrometer. Default is 0.
-        stop_pixel (int, optional):
-            Last pixel data received from spectrometer. Default is None if it
-            should be determined from the amount of available pixels in the
-            spectrometer.
-        integration_time (float):
-            Spectrometer exposure time during one scan in miliseconds. Default
-            is 1 ms.
-        integration_delay (int):
-            Parameter used to start the integration time not immediately after 
-            the measurement request (or on an external hardware trigger), but 
-            after a specified delay. Unit is based on internal FPGA clock cycle.
-            Default is 0 us.
-        DMD_output_synch_pulse_delay (int):
-            Time in microseconds between start of the frame synch output pulse 
-            and the start of the pattern display (in master mode). Default is
-            0 us.
-        add_illumination_time (int):
-            Extra time in microseconds to account for the camera's 
-            "dead time". Default is 10000 us.
-        dark_phase_time (int):
-            Time in microseconds taken by the DMD mirrors to completely tilt. 
-            Minimum time for XGA type DMD is 44 us. Default is 44 us.
-        DMD_trigger_in_delay (int):
-            Time in microseconds between the incoming trigger edge and the start
-            of the pattern display on DMD (slave mode). Default is 0 us.
-        pattern_to_display (string):
-            display one pattern on the DMD to tune the spectrometer. Default is white 
-            pattern
-        loop (bool):
-            is to projet in loop, one or few patterns continuously (see AlpProjStartCont
-            in the doc for more detail). Default is False
-        offset_vert (int):
-            shift of the patterns along the light sheet (frame of the pattern, see pattern_to_DMD_offsets), > 0 : up. Default is 0
-        offset_horz (int):
-            shift of the patterns across the light sheet (frame of the pattern, see pattern_to_DMD_offsets), > 0 : to the right. Default is 0
-    Raises:
-        ValueError: Sum of dark phase and additional illumination time is lower
-        than 400 us.
+        Raises:
+            ValueError: Sum of dark phase and additional illumination time is negative.
 
-    Returns:
-        Tuple[SpectrometerParameters, DMDParameters, List]: Tuple containing DMD
-        and spectrometer relate metadata, as well as wavelengths.
-            spectrometer_params (SpectrometerParameters):
-                Spectrometer metadata object with spectrometer configurations.
-            DMD_params (DMDParameters):
-                DMD metadata object with DMD configurations.
-    """
+        Returns:
+            DMDParameters: DMD metadata object with DMD configurations (also in self.params).
+        """
+        self._check_connected()
 
-    # if loop == False:
-    #     path = Path(metadata.output_directory)
-    #     if not path.exists():
-    #         path.mkdir()
+        if dark_phase_time + add_illumination_time < 0:
+            raise ValueError(f'Sum of dark phase and additional illumination time '
+                             f'is {dark_phase_time + add_illumination_time}.'
+                             f' Must be greater than 270 µs.')
 
-    if dark_phase_time + add_illumination_time < 0:
-        raise ValueError(f'Sum of dark phase and additional illumination time '
-                         f'is {dark_phase_time + add_illumination_time}.'
-                         f' Must be greater than 270 µs.')
+        elif dark_phase_time + add_illumination_time < 314:
+            warnings.warn(f'Sum of dark phase and additional illumination time '
+                          f'is {dark_phase_time + add_illumination_time}.'
+                          f' It is recomended to choose at least 314 µs.')
 
-    elif dark_phase_time + add_illumination_time < 314:
-        warnings.warn(f'Sum of dark phase and additional illumination time '
-                      f'is {dark_phase_time + add_illumination_time}.'
-                      f' It is recomended to choose at least 314 µs.')
+        synch_pulse_width, illumination_time, picture_time = calculate_timings(
+            integration_time,
+            integration_delay,
+            add_illumination_time,
+            DMD_output_synch_pulse_delay,
+            dark_phase_time)
 
-    synch_pulse_width, illumination_time, picture_time = calculate_timings(
-        integration_time, 
-        integration_delay, 
-        add_illumination_time, 
-        DMD_output_synch_pulse_delay, 
-        dark_phase_time)
-    
-    Gate = tAlpDynSynchOutGate()
-    Gate.byref[0] = ct.c_ubyte(1)     # Period [1 to 16] (it is a multiple of the trig period which go to the spectro)
-    Gate.byref[1] = ct.c_ubyte(1)   # Polarity => 0: active pulse is low, 1: high
-    Gate.byref[2] = ct.c_ubyte(1)   # Gate1 ok to send TTL 
-    Gate.byref[3] = ct.c_ubyte(0)   # Gate2 do not send TTL
-    Gate.byref[4] = ct.c_ubyte(0)   # Gate3 do not send TTL
-    DMD.DevControlEx(ALP_DEV_DYN_SYNCH_OUT1_GATE, Gate)
+        Gate = tAlpDynSynchOutGate()
+        Gate.byref[0] = ct.c_ubyte(1)   # Period [1 to 16] (it is a multiple of the trig period which go to the spectro)
+        Gate.byref[1] = ct.c_ubyte(1)   # Polarity => 0: active pulse is low, 1: high
+        Gate.byref[2] = ct.c_ubyte(1)   # Gate1 ok to send TTL
+        Gate.byref[3] = ct.c_ubyte(0)   # Gate2 do not send TTL
+        Gate.byref[4] = ct.c_ubyte(0)   # Gate3 do not send TTL
+        self.device.DevControlEx(ALP_DEV_DYN_SYNCH_OUT1_GATE, Gate)
 
-    # acquisition_params.wavelengths = np.asarray(np.zeros(1280), dtype=np.float64)
+        DMD_params = _setup_DMD(self.device, add_illumination_time, self.initial_memory)
 
-    DMD_params = _setup_DMD(DMD, add_illumination_time, DMD_initial_memory)
+        setup_patterns(DMD = self.device, DMD_params = DMD_params,
+                       acquisition_params = acquisition_params, loop = loop,
+                       pattern_to_display = pattern_to_display,
+                       offset_vert = offset_vert, offset_horz = offset_horz)
 
-    setup_patterns(DMD=DMD, DMD_params=DMD_params, 
-                    acquisition_params=acquisition_params, loop=loop,
-                    pattern_to_display=pattern_to_display,
-                    offset_vert=offset_vert, offset_horz=offset_horz)
-    
-    setup_timings(DMD, DMD_params, picture_time, illumination_time, 
-                   DMD_output_synch_pulse_delay, synch_pulse_width, 
-                   DMD_trigger_in_delay, add_illumination_time)
+        setup_timings(self.device, DMD_params, picture_time, illumination_time,
+                      DMD_output_synch_pulse_delay, synch_pulse_width,
+                      DMD_trigger_in_delay, add_illumination_time)
 
-    return DMD_params
+        self.params = DMD_params
+        return DMD_params
 
 
-def play_one_pattern(DMD, DMD_initial_memory, cam_Par, zoom: int = 1,
-                     pattern_to_display: str = 'white', pattern_dim: str = '1D',
-                     scan_mode: str = 'Walsh', Np: int = 64, pattern_thickness: int = 64,
-                     add_illumination_time: int = 30000,
-                     offset_vert: int = 0, offset_horz: int = 0):
-    """
-    play an unique pattern on the DMD in continue mode
+    def change_patterns(self,
+                        acquisition_params: AcquisitionParameters,
+                        zoom: int = 1,
+                        xw_offset: int = 0,
+                        yh_offset: int = 0,
+                        force_change: bool = False):
+        """Delete the patterns in the memory of the DMD when the zoom or the (x, y) offsets change, or when
+        force_change is True (the next setup sends them again).
 
-    Parameters
-    ----------
-    DMD (ALP4):
-        Connected DMD.
-    DMD_initial_memory (int):
-        Initial memory available in DMD after initialization.
-    cam_Par: class
-        A class containing the parameters of the camera.
-    pattern_to_display : str, optional
-        the pattern to be dispalyed. The default is 'white'.
-    pattern_dim: str.
-        the dimension of patterns, 1D or 2D. Default is '1D'
-    scan_mode: str. 
-        the type of the patterns. Default is 'Walsh'. 
-    Np: int.
-        the dimension of the image and the y size of the pattern. Default is 64.
-    thickness: int.
-        the x size of the pattern for the sheet light (SPIM). Default is 64.
-    add_illumination_time: int.
-        the time (µs) added to the exposure time of the camera to define the picture time of the DMD.
-        It must be longer than the readout time of the camera (24.6 ms for the Zyla at 100 MHz on 2048 rows),
-        otherwise the camera ignores one trigger out of two. Default is 30000.
-    offset_vert: int.
-        shift of the pattern from the center of the DMD, in the frame of the pattern (see pattern_to_DMD_offsets) :
-        for the 1D patterns (diagonal), along the light sheet, in diagonal steps, > 0 : up. Default is 0.
-    offset_horz: int.
-        shift of the pattern from the center of the DMD, in the frame of the pattern (see pattern_to_DMD_offsets) :
-        for the 1D patterns (diagonal), across the light sheet (along Nz), in diagonal steps (one row of the pattern),
-        > 0 : to the right. Default is 0.
+        Args:
+            acquisition_params (AcquisitionParameters):
+                parameters of the acquisition (its zoom, xw_offset and yh_offset are compared to the new ones).
+            zoom (int): digital zoom. Default is x1.
+            xw_offset (int): offset in the width direction of the patterns for zoom > 1. Default is 0.
+            yh_offset (int): offset in the height direction of the patterns for zoom > 1. Default is 0.
+            force_change (bool): to force the change of the pattern sequence. Default is False.
+        """
+        self._check_connected()
+        if (acquisition_params.zoom != zoom or acquisition_params.xw_offset != xw_offset or
+                acquisition_params.yh_offset != yh_offset or force_change):
+            if self.device.Seqs:
+                self.device.FreeSeq()
 
-    Returns
-    -------
-    None.
 
-    """
-    ti = cam_Par.exposure_time_μs / 1000
-    AcquisitionParameters.pattern_amount = 1
-    AcquisitionParameters.pattern_compression = 1
-    AcquisitionParameters.wavelengths = np.asarray(np.zeros(cam_Par.width), dtype=np.float64)
-    
-    AcquisitionParameters.pattern_dimension_x = pattern_thickness
-    AcquisitionParameters.pattern_dimension_y = Np
-    AcquisitionParameters.zoom = zoom
-    AcquisitionParameters.xw_offset = int((1024 - 768/zoom) / 2)
-    AcquisitionParameters.yh_offset = int((768 - 768/zoom) / 2)
-    if 'mask_index' not in locals(): mask_index = [];  x_mask_coord = []; y_mask_coord = [] # execute "mask_index = []" to not apply the mask
-    AcquisitionParameters.mask_index = mask_index
-    AcquisitionParameters.x_mask_coord = x_mask_coord
-    AcquisitionParameters.y_mask_coord = y_mask_coord
-    AcquisitionParameters.pattern_order_source = '../stats/' + pattern_dim + '/pattern_order_' + scan_mode + '_' + str(pattern_thickness) + 'x' + str(Np) + '.npz'
-    AcquisitionParameters.pattern_source       = '../Patterns/' + pattern_dim + '/' + scan_mode + '_' + str(pattern_thickness) + 'x' + str(Np)
-    AcquisitionParameters.pattern_prefix       = scan_mode + '_' + str(pattern_thickness) + 'x' + str(Np)
-    
-    loop = True
-    DMD_params = setup_DMD(DMD = DMD, DMD_initial_memory = DMD_initial_memory, acquisition_params = AcquisitionParameters, 
-                           integration_time = ti, add_illumination_time = add_illumination_time,
-                           pattern_to_display = pattern_to_display, loop = loop,
-                           offset_vert = offset_vert, offset_horz = offset_horz)
-    DMD.Run(loop=loop) # if loop=False : Run the whole sequence only once, if loop=True : Run continuously one pattern 
-    
-    # return DMD_params
-    
-def disconnect_DMD(DMD: ALP4.ALP4):
-    if DMD is not None:       
-        # Stop the sequence display
+    def play_one_pattern(self, cam_Par, zoom: int = 1,
+                         pattern_to_display: str = 'white', pattern_dim: str = '1D',
+                         scan_mode: str = 'Walsh', Np: int = 64, pattern_thickness: int = 64,
+                         add_illumination_time: int = 30000,
+                         offset_vert: int = 0, offset_horz: int = 0) -> DMDParameters:
+        """
+        Play one pattern on the DMD in continuous mode (it triggers the camera at each picture time), stop it with halt().
+
+        Parameters
+        ----------
+        cam_Par : class
+            the parameters of the camera (cam.setup) : exposure_time_μs and width are used.
+        zoom : int
+            digital zoom. Default is 1.
+        pattern_to_display : str, optional
+            'white', 'black' or 'gray_<index>' (index in the pattern order). The default is 'white'.
+        pattern_dim : str
+            the dimension of patterns, 1D or 2D. Default is '1D'.
+        scan_mode : str
+            the type of the patterns. Default is 'Walsh'.
+        Np : int
+            the dimension of the image and the y size of the pattern. Default is 64.
+        pattern_thickness : int
+            the x size of the pattern for the light sheet (SPIM). Default is 64.
+        add_illumination_time : int
+            (µs) time added to the exposure time of the camera to define the picture time of the DMD.
+            It must be longer than the readout time of the camera (24.6 ms for the Zyla at 100 MHz on 2048 rows),
+            otherwise the camera ignores one trigger out of two. Default is 30000.
+        offset_vert : int
+            shift of the pattern from the center of the DMD, in the frame of the pattern (see pattern_to_DMD_offsets) :
+            for the 1D patterns (diagonal), along the light sheet, in diagonal steps, > 0 : up. Default is 0.
+        offset_horz : int
+            shift of the pattern from the center of the DMD, in the frame of the pattern (see pattern_to_DMD_offsets) :
+            for the 1D patterns (diagonal), across the light sheet (along Nz), in diagonal steps (one row of the pattern),
+            > 0 : to the right. Default is 0.
+
+        Returns
+        -------
+        DMD_params : DMDParameters
+            parameters of the DMD.
+        """
+        height = self.device.nSizeY if self.device is not None else 768
+        width = self.device.nSizeX if self.device is not None else 1024
+        prefix = scan_mode + '_' + str(pattern_thickness) + 'x' + str(Np)
+        acq = SimpleNamespace(
+            pattern_amount = 1,
+            pattern_compression = 1,
+            wavelengths = np.asarray(np.zeros(cam_Par.width), dtype = np.float64),
+            pattern_dimension_x = pattern_thickness,
+            pattern_dimension_y = Np,
+            zoom = zoom,
+            xw_offset = int((width - height / zoom) / 2),
+            yh_offset = int((height - height / zoom) / 2),
+            mask_index = [], x_mask_coord = [], y_mask_coord = [],
+            pattern_order_source = '../stats/' + pattern_dim + '/pattern_order_' + prefix + '.npz',
+            pattern_source = '../Patterns/' + pattern_dim + '/' + prefix,
+            pattern_prefix = prefix)
+
+        DMD_params = self.setup(acq, integration_time = cam_Par.exposure_time_μs / 1000,
+                                add_illumination_time = add_illumination_time,
+                                pattern_to_display = pattern_to_display, loop = True,
+                                offset_vert = offset_vert, offset_horz = offset_horz)
+        self.run(loop = True)
+        return DMD_params
+
+
+    def run(self, loop: bool = False):
+        """Start the display of the sequence : loop = False : the whole sequence once (acquisition),
+        loop = True : continuously (play_one_pattern)."""
+        self._check_connected()
+        self.device.Run(loop = loop)
+
+
+    def halt(self):
+        """Stop the display of the sequence."""
+        self._check_connected()
+        self.device.Halt()
+
+
+    def available_memory(self) -> int:
+        """Memory available in the DMD (number of 1-bit pictures)."""
+        self._check_connected()
+        return self.device.DevInquire(ALP_AVAIL_MEMORY)
+
+
+    def disconnect(self):
+        """Stop the display, free the sequences and release the DMD."""
+        if self.device is None:
+            print("DMD not connected")
+            return
         try:
-            DMD.Halt()
-            # Free the sequence from the onboard memory (if any is present)
-            if (DMD.Seqs):
-                DMD.FreeSeq()
-    
-            DMD.Free()  
+            self.device.Halt()
+            if self.device.Seqs:
+                self.device.FreeSeq()
+            self.device.Free()
             print('DMD disconnected')
-            
-        except:
-            print('problem to Halt the DMD')   
-    else:
-        print("DMD doesn't exist")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        except Exception as e:
+            print('problem to halt / free the DMD : ' + str(e))
+        self.device = None

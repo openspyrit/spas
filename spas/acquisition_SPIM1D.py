@@ -670,7 +670,7 @@ def load_raw_data(raw_data_path: str, acquisition_params, arm: str = 'spectral',
     return raw_data
 
 
-def scan_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, shutter, mirror, Nz, all_path,
+def scan_Nz(dmd, cam, cam_params, stage, shutter, mirror, Nz, all_path,
             pattern_to_display: str = 'gray_0', scan_mode: str = 'Walsh_sparse', Np: int = 128, pattern_thickness: int = 16,
             offset_vert: int = 0, offset_horz: int = 0, axis: str = '2', n_frames: int = 1, n_discard: int = 1,
             warmup_s: float = 2, settle_s: float = 0.5, go_back: bool = True, combi_params = None,
@@ -684,8 +684,8 @@ def scan_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, shutter, mirror, Nz
 
     Parameters
     ----------
-    DMD, DMD_initial_memory :
-        the DMD (init_DMD).
+    dmd : VialuxDMD
+        the DMD (spas.DMD_module.VialuxDMD).
     cam : AndorCam
         camera of the images (cam_spat in general) ; cam_params : its parameters (cam.setup).
     stage : PIStage
@@ -721,7 +721,6 @@ def scan_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, shutter, mirror, Nz
         (len(Nz), rows, cols) images, float32.
     """
     import datetime
-    from spas.DMD_module import play_one_pattern   # here : DMD_module imports acquisition_SPIM1D
     Nz = np.atleast_1d(np.asarray(Nz, dtype = float))
     arm = cam.arm
     start = stage.read_position(verbose = False)
@@ -735,9 +734,9 @@ def scan_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, shutter, mirror, Nz
     measured = []
     t0 = time.time()
     mirror.set_position(arm, verbose = verbose)
-    play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_params, pattern_to_display = pattern_to_display,
-                     pattern_dim = '1D', scan_mode = scan_mode, Np = Np, pattern_thickness = pattern_thickness,
-                     offset_vert = offset_vert, offset_horz = offset_horz)
+    dmd.play_one_pattern(cam_Par = cam_params, pattern_to_display = pattern_to_display,
+                         pattern_dim = '1D', scan_mode = scan_mode, Np = Np, pattern_thickness = pattern_thickness,
+                         offset_vert = offset_vert, offset_horz = offset_horz)
     try:
         shutter.open()
         time.sleep(warmup_s)
@@ -761,7 +760,7 @@ def scan_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, shutter, mirror, Nz
                       str(round(float(img.mean()), 1)) + ', max ' + str(int(img.max())) + '  [' + str(i + 1) + '/' + str(len(Nz)) + ']')
     finally:
         shutter.close()
-        DMD.Halt()
+        dmd.halt()
         n_done = len(measured)
         metadata = {'date': datetime.datetime.now().isoformat(timespec = 'seconds'),
                     'type': 'scan_Nz (thickness of the light sheet)',
@@ -793,7 +792,7 @@ def walsh_pair(k: int) -> tuple:
     return (2 * k, 2 * k + 1)
 
 
-def scan_offsets(DMD, DMD_initial_memory, cam, cam_params, obj_stage, shutter, mirror, offsets, all_path,
+def scan_offsets(dmd, cam, cam_params, obj_stage, shutter, mirror, offsets, all_path,
                  axis: str = 'horz', patterns = None, focus_pattern: int = 127,
                  scan_mode: str = 'Walsh_sparse', Np: int = 128, pattern_thickness: int = 16,
                  af_half_range: float = 0.3, af_step: float = 0.05,
@@ -816,8 +815,8 @@ def scan_offsets(DMD, DMD_initial_memory, cam, cam_params, obj_stage, shutter, m
 
     Parameters
     ----------
-    DMD, DMD_initial_memory :
-        the DMD (init_DMD).
+    dmd : VialuxDMD
+        the DMD (spas.DMD_module.VialuxDMD).
     cam, cam_params : AndorCam, its parameters
         camera of the images (cam_spat in general, snapshot mode).
     obj_stage : CollectObjStage
@@ -855,7 +854,7 @@ def scan_offsets(DMD, DMD_initial_memory, cam, cam_params, obj_stage, shutter, m
         {offset: {'focus_mm', 'sharpness', 'zstack_z_mm', 'zstack_sharpness'}}.
     """
     import datetime
-    from spas.DMD_module import play_one_pattern, pattern_to_DMD_offsets
+    from spas.DMD_module import pattern_to_DMD_offsets   # here : DMD_module imports acquisition_SPIM1D
     from spas.stage_collect_obj_module import sharpness
     if axis not in ('horz', 'vert'):
         raise ValueError("axis must be 'horz' or 'vert'")
@@ -876,10 +875,10 @@ def scan_offsets(DMD, DMD_initial_memory, cam, cam_params, obj_stage, shutter, m
                                            '../Patterns/1D/' + scan_mode + '_' + str(pattern_thickness) + 'x' + str(Np)))
 
     def show(p, o):
-        DMD.Halt()
-        play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_params, pattern_to_display = 'gray_' + str(p),
-                         pattern_dim = '1D', scan_mode = scan_mode, Np = Np, pattern_thickness = pattern_thickness,
-                         offset_vert = o if axis == 'vert' else 0, offset_horz = o if axis == 'horz' else 0)
+        dmd.halt()
+        dmd.play_one_pattern(cam_Par = cam_params, pattern_to_display = 'gray_' + str(p),
+                             pattern_dim = '1D', scan_mode = scan_mode, Np = Np, pattern_thickness = pattern_thickness,
+                             offset_vert = o if axis == 'vert' else 0, offset_horz = o if axis == 'horz' else 0)
         for _ in range(n_discard):
             cam.snap()
 
@@ -954,14 +953,14 @@ def scan_offsets(DMD, DMD_initial_memory, cam, cam_params, obj_stage, shutter, m
                   ' (' + str(round(time.time() - t_o)) + ' s) [' + str(len(results)) + '/' + str(len(offsets)) + ']')
     finally:
         shutter.close()
-        DMD.Halt()
+        dmd.halt()
         save_metadata(len(results) == len(offsets))
         print('scan_offsets : ' + str(len(results)) + ' / ' + str(len(offsets)) + ' offsets in ' + str(round(time.time() - t0)) +
               ' s, saved in ' + all_path.raw_data_path)
     return results
 
 
-def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, shutter, mirror, Nz, all_path,
+def scan_focus_Nz(dmd, cam, cam_params, stage, obj_stage, shutter, mirror, Nz, all_path,
                   axis: str = '2', focus_pattern: int = 127, scan_mode: str = 'Walsh_sparse', Np: int = 128,
                   pattern_thickness: int = 16, offset_vert: int = 0, offset_horz: int = 0,
                   af_half_range: float = 0.2, af_step: float = 0.05, slope0: float = 0.0, min_signal: float = 0.3, max_outside: int = 2,
@@ -990,8 +989,8 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
 
     Parameters
     ----------
-    DMD, DMD_initial_memory :
-        the DMD (init_DMD).
+    dmd : VialuxDMD
+        the DMD (spas.DMD_module.VialuxDMD).
     cam, cam_params : AndorCam, its parameters
         camera of the images (cam_spat, snapshot mode : the DMD triggers it).
     stage : PIStage
@@ -1036,7 +1035,6 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
         The reference of the start is in the metadata ('start').
     """
     import datetime
-    from spas.DMD_module import play_one_pattern
     from spas.stage_collect_obj_module import sharpness
     i_axis = list(stage.axes).index(axis)
     Nz = np.unique(np.round(np.atleast_1d(np.asarray(Nz, dtype = float)), 4))
@@ -1061,10 +1059,10 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
     def show(p):
         if displayed[0] == p:
             return
-        DMD.Halt()
-        play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_params, pattern_to_display = 'gray_' + str(p),
-                         pattern_dim = '1D', scan_mode = scan_mode, Np = Np, pattern_thickness = pattern_thickness,
-                         offset_vert = offset_vert, offset_horz = offset_horz)
+        dmd.halt()
+        dmd.play_one_pattern(cam_Par = cam_params, pattern_to_display = 'gray_' + str(p),
+                             pattern_dim = '1D', scan_mode = scan_mode, Np = Np, pattern_thickness = pattern_thickness,
+                             offset_vert = offset_vert, offset_horz = offset_horz)
         displayed[0] = p
         for _ in range(n_discard):
             cam.snap()
@@ -1171,7 +1169,7 @@ def scan_focus_Nz(DMD, DMD_initial_memory, cam, cam_params, stage, obj_stage, sh
                           ' (' + str(round(time.time() - t_z)) + ' s) [' + str(len(results)) + '/' + str(len(Nz) + (mode == 'center_out')) + ']')
     finally:
         shutter.close()
-        DMD.Halt()
+        dmd.halt()
         save_metadata(all(float(z) in results for z in Nz))
         if go_back:
             stage.move_axis(axis = axis, array_to_move = [Nz_start], verbose = False)
@@ -1346,7 +1344,7 @@ def check_trigger_timing(cam, DMD_params) -> bool:
     if picture_time < min_period:
         print('!!!!! Warning, the picture time of the DMD (' + str(round(picture_time * 1e3, 3)) + ' ms) is shorter than the exposure + readout time of the ' +
               cam.arm + ' camera (' + str(round(min_period * 1e3, 3)) + ' ms): some triggers will be ignored and frames lost.' +
-              ' Increase add_illumination_time in setup_DMD or reduce the exposure time / the AOI height !!!!!')
+              ' Increase add_illumination_time in dmd.setup or reduce the exposure time / the AOI height !!!!!')
         return False
 
     print('trigger timing ok for the ' + cam.arm + ' camera: picture time of the DMD = ' + str(round(picture_time * 1e3, 3)) +
@@ -1373,14 +1371,14 @@ class CamThread(threading.Thread):
             self.finished.set()
 
 
-def wait_cam_thread(cam_thread: CamThread, DMD, shutter, cams: list):
+def wait_cam_thread(cam_thread: CamThread, dmd, shutter, cams: list):
     """Wait for the end of the camera thread. If an error occurred in the thread, the DMD, the shutter
     and the cameras are stopped and the error is raised."""
     while not cam_thread.finished.is_set():
         time.sleep(0.01)   # laisse Windows respirer
 
     if cam_thread.error is not None:
-        DMD.Halt()
+        dmd.halt()
         shutter.close()
         for cam in cams:
             cam.stop_acquisition()
@@ -1502,7 +1500,7 @@ def lasers_off_at_the_end(func):
 
 @keep_system_awake
 @lasers_off_at_the_end
-def acquire(DMD: ALP4,
+def acquire(dmd,
             DMD_params,
             cam_spat: AndorCam,
             cam_spat_params,
@@ -1530,8 +1528,8 @@ def acquire(DMD: ALP4,
 
     Parameters
     ----------
-    DMD : ALP4
-        DESCRIPTION.
+    dmd : VialuxDMD
+        the DMD (spas.DMD_module.VialuxDMD).
     DMD_params : DMDParameters
         DESCRIPTION.
     cam_spat : xiapi
@@ -1704,13 +1702,13 @@ def acquire(DMD: ALP4,
                         time.sleep(2) # avant c'était 1.2, changement depuis acqui avec cam spat
                         begin_acqui = time.time()
                     
-                    DMD.Run(loop=False)
+                    dmd.run(loop = False)
 
-                    wait_cam_thread(cam_thread, DMD, shutter, [cam_spat, cam_spec])
+                    wait_cam_thread(cam_thread, dmd, shutter, [cam_spat, cam_spec])
 
                     raw_data = cam_thread.data_np
                     
-                    DMD.Halt()
+                    dmd.halt()
                     print('DMD stopped')
                     store(raw_data, iNR, iLc, NA)
                     first_acqui = False
@@ -1793,11 +1791,11 @@ def acquire(DMD: ALP4,
                     begin_acqui = time.time()
                     first_acqui = False
             
-            DMD.Run(loop=False)
+            dmd.run(loop = False)
 
-            wait_cam_thread(cam_thread, DMD, shutter, [cam_spat, cam_spec])
+            wait_cam_thread(cam_thread, dmd, shutter, [cam_spat, cam_spec])
 
-            DMD.Halt()
+            dmd.halt()
 
         # the acquisition is stopped after all the repetitions, it is started only at the first one (first_acqui)
         cam_spat.stop_acquisition()
