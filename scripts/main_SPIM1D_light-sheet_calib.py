@@ -17,7 +17,7 @@ import math
 from matplotlib import pyplot as plt
 
 from spas.transfer_data_to_girder import transfer_data_SPIM1D
-from spas.DMD_module import init_DMD, disconnect_DMD, change_patterns, setup_DMD, play_one_pattern
+from spas.DMD_module import VialuxDMD
 from spas.spectro_Shamrock_module import Shamrock
 from spas.cam_Andor_module import AndorCam
 from spas.PI_module import PIStage, stage_parameters
@@ -31,7 +31,8 @@ from spas.visualization_SPIM1D import plot_acqui
 #%% Initialize hardware
 spectrograph = Shamrock()
 spectrograph.init(model = 'andor_shamrock', SN = 'SR-2070')   # Shamrock 500i (focal length 500 mm)
-DMD, DMD_initial_memory = init_DMD(dmd_lib_version = '4.3')
+dmd = VialuxDMD()
+dmd.init(model = 'V-7000', SN = '13455', lib_version = '4.3')
 cam_spat = AndorCam()
 cam_spat.init(model = 'ZYLA-4.2P-USB3-S', SN = 'VSC-10323', arm = 'spatial')
 cam_spec = AndorCam()
@@ -73,11 +74,11 @@ list_pat = [0]# [0, 33, 63, 127, 255]
 # pat = 127
 for pat in list_pat:
     shutter.open()
-    DMD_params = play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, zoom = 1, pattern_to_display = 'gray_'+str(pat), 
-                                  pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 256, pattern_thickness = 16,
-                                  offset_vert = 0, offset_horz = 0) # white, black or gray_ + pattern number
+    DMD_params = dmd.play_one_pattern(cam_Par = cam_spat_params, zoom = 1, pattern_to_display = 'gray_'+str(pat), 
+                                      pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 256, pattern_thickness = 16,
+                                      offset_vert = 0, offset_horz = 0) # white, black or gray_ + pattern number
     data = cam_spat.snapshot(tilt_image = True) # data_format accepted: 8 or 16 bits
-    DMD.Halt()
+    dmd.halt()
     shutter.close()
     
     # if pat == 33:
@@ -103,11 +104,11 @@ shutter.open()
 stage.stage_adjustment(obj_stage = obj_stage, cam = cam_spat, x = x_win + combi.control_window_size()[0], y = y_win + combi.control_window_size()[1] + 20,
                        align = 'right')   # below the control of the lasers, on the right
 time.sleep(1)
-play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, pattern_to_display = 'gray_0',
-                 pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 256, pattern_thickness = 16,
-                 offset_vert = offset_vert, offset_horz = offset_horz) 
+dmd.play_one_pattern(cam_Par = cam_spat_params, pattern_to_display = 'gray_0',
+                     pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 256, pattern_thickness = 16,
+                     offset_vert = offset_vert, offset_horz = offset_horz) 
 cam_spat.display(display_max = True, display_profile = True)
-DMD.Halt()
+dmd.halt()
 shutter.close()
 combi_params = combi.get_params(verbose = True)
 position = stage.read_position(verbose = True)
@@ -131,11 +132,11 @@ cam_spec_params = cam_spec.setup(expos_time  = 0.001,        # (s)
 #%% get a snapshot of the spectral camera
 mirror.set_position('spectral', verbose = True)
 shutter.open()
-DMD_params = play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spec_params, zoom = 1, pattern_to_display = 'gray_33', 
-                              pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
-                              offset_vert = offset_vert, offset_horz = offset_horz) 
+DMD_params = dmd.play_one_pattern(cam_Par = cam_spec_params, zoom = 1, pattern_to_display = 'gray_33', 
+                                  pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
+                                  offset_vert = offset_vert, offset_horz = offset_horz) 
 data = cam_spec.snapshot(tilt_image = False) # data_format accepted: 8 or 16 bits
-DMD.Halt()
+dmd.halt()
 plot_spectrum(data, cam_spec_params, spectrograph_params)
 shutter.close()
 #%% display spectral camera in continous mode
@@ -146,11 +147,11 @@ mirror.set_position('spectral', verbose = True)
 shutter.open()
 stage.stage_adjustment(obj_stage = obj_stage, cam = cam_spec, x = cam_spec.display_width(curve = True, x_offset = x_offset) + 20, y = 0)   # window on the right of the integral curve, AUTOFOCUS on the spectral image
 time.sleep(1)
-DMD_params = play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spec_params, pattern_to_display = 'gray_127', 
-                              pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
-                              offset_vert = offset_vert, offset_horz = offset_horz) 
+DMD_params = dmd.play_one_pattern(cam_Par = cam_spec_params, pattern_to_display = 'gray_127', 
+                                  pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
+                                  offset_vert = offset_vert, offset_horz = offset_horz) 
 cam_spec.display(display_max = False, display_integral = True, x_offset = x_offset)
-DMD.Halt()
+dmd.halt()
 shutter.close()
 combi_params = combi.get_params(verbose = True)
 #%% setup acquisition
@@ -202,13 +203,13 @@ if all_path.aborted == False:
     stage_params = stage_parameters(array_to_move = array_to_move)
                         
     try: 
-        change_patterns(DMD = DMD, acquisition_params = acquisition_params, zoom = zoom, xw_offset = xw_offset, yh_offset = yh_offset, 
-                        force_change = False) 
+        dmd.change_patterns(acquisition_params = acquisition_params, zoom = zoom, xw_offset = xw_offset, yh_offset = yh_offset, 
+                            force_change = False) 
     except: 
         print('pass by exception')
         pass
                   
-    DMD_params = setup_DMD(DMD = DMD, DMD_initial_memory = DMD_initial_memory, acquisition_params = acquisition_params, 
+    DMD_params = dmd.setup(acquisition_params = acquisition_params, 
                            integration_time = ti, add_illumination_time = 30000)# - ti*1000) # (µs) doit être > ReadoutTime de la caméra, quel que soit le binning : 24.6 ms à 100 MHz sur 2048 lignes (9.8 ms à 270 MHz, proportionnel au nombre de lignes lues). 30000 = 5 ms de marge. 1000000 pour la mesure de la calibration du feuillet
     
 
@@ -221,7 +222,7 @@ else:
 #%% Acquire
 # time.sleep(20)
 combi_params = combi.get_params(verbose = True)   # read again : the lasers can be changed in the control window
-raw_data =  acquire(DMD                 = DMD,
+raw_data =  acquire(dmd                 = dmd,
                     DMD_params          = DMD_params,
                     cam_spat            = cam_spat,
                     cam_spat_params     = cam_spat_params,
@@ -528,7 +529,7 @@ transfer_data_SPIM1D(DMD_params, cam_spat_params, cam_spec_params, spectrograph_
                     combi_params = combi_params)
 #%% Disconnect
 spectrograph.disconnect(goto_zero = False)
-disconnect_DMD(DMD)
+dmd.disconnect()
 cam_spat.disconnect()
 cam_spec.disconnect()
 stage.disconnect(go_home = True)

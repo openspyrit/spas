@@ -20,7 +20,7 @@ import numpy as np
 import time
 from matplotlib import pyplot as plt
 
-from spas.DMD_module import init_DMD, disconnect_DMD, play_one_pattern
+from spas.DMD_module import VialuxDMD
 from spas.cam_Andor_module import AndorCam
 from spas.PI_module import PIStage
 from spas.shutter_TSC001_module import ThorlabsShutter
@@ -29,7 +29,8 @@ from spas.stage_collect_obj_module import CollectObjStage
 from spas.combiner_module import Combiner
 from spas.acquisition_SPIM1D import func_path, scan_Nz
 #%% Initialize hardware (no spectrograph nor spectral camera : spatial camera only)
-DMD, DMD_initial_memory = init_DMD(dmd_lib_version = '4.3')
+dmd = VialuxDMD()
+dmd.init(model = 'V-7000', SN = '13455', lib_version = '4.3')
 cam_spat = AndorCam()
 cam_spat.init(model = 'ZYLA-4.2P-USB3-S', SN = 'VSC-10323', arm = 'spatial')
 stage = PIStage()
@@ -67,11 +68,11 @@ cam_spat_params = cam_spat.setup(expos_time  = 0.1,      # (s) 0.1 s : beads not
 #%% get a snapshot of the spatial camera
 mirror.set_position('spatial', verbose = True)
 shutter.open()
-play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, zoom = 1, pattern_to_display = 'gray_0',   # gray_0 : the whole light sheet
-                 pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
-                 offset_vert = offset_vert, offset_horz = offset_horz)
+dmd.play_one_pattern(cam_Par = cam_spat_params, zoom = 1, pattern_to_display = 'gray_0',   # gray_0 : the whole light sheet
+                     pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
+                     offset_vert = offset_vert, offset_horz = offset_horz)
 data = cam_spat.snapshot(tilt_image = True)
-DMD.Halt()
+dmd.halt()
 shutter.close()
 #%% display spatial camera in continous mode : focus on the plane of the light sheet, choose a region of isolated beads
 x_win, y_win = cam_spat.display_below_profile()
@@ -81,11 +82,11 @@ shutter.open()
 stage.stage_adjustment(obj_stage = obj_stage, cam = cam_spat, x = x_win + combi.control_window_size()[0], y = y_win + combi.control_window_size()[1] + 20,
                        align = 'right')   # below the control of the lasers, on the right
 time.sleep(1)
-play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, pattern_to_display = 'gray_0',
-                 pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
-                 offset_vert = offset_vert, offset_horz = offset_horz)
+dmd.play_one_pattern(cam_Par = cam_spat_params, pattern_to_display = 'gray_0',
+                     pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
+                     offset_vert = offset_vert, offset_horz = offset_horz)
 cam_spat.display(display_max = True, display_profile = True)
-DMD.Halt()
+dmd.halt()
 shutter.close()
 combi_params = combi.get_params(verbose = True)
 position = stage.read_position(verbose = True)
@@ -109,7 +110,7 @@ for thickness in list_thickness:
     if all_path.aborted:
         print('scan of ' + str(thickness) + ' rows skipped')
         continue
-    stack_Nz[thickness] = scan_Nz(DMD, DMD_initial_memory, cam_spat, cam_spat_params, stage, shutter, mirror, Nz_scan, all_path,
+    stack_Nz[thickness] = scan_Nz(dmd, cam_spat, cam_spat_params, stage, shutter, mirror, Nz_scan, all_path,
                                   pattern_to_display = 'gray_0',   # first Walsh function : the whole light sheet
                                   scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = thickness,
                                   offset_vert = offset_vert, offset_horz = offset_horz,
@@ -129,7 +130,7 @@ for thickness, st in stack_Nz.items():
     plt.plot(Nz_scan[:len(st)], np.median(st.reshape(len(st), -1), 1), 'o-', label = str(thickness) + ' rows')
 plt.xlabel('Nz (mm)'); plt.ylabel('median of the image'); plt.title('scan Nz : stability of the excitation'); plt.legend()
 #%% Disconnect
-disconnect_DMD(DMD)
+dmd.disconnect()
 cam_spat.disconnect()
 stage.disconnect(go_home = True)
 shutter.disconnect()

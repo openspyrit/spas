@@ -12,7 +12,7 @@ from spas.transfer_data_to_girder import transfer_data_SPIM1D
 import time
 import math
 
-from spas.DMD_module import init_DMD, disconnect_DMD, change_patterns, setup_DMD, play_one_pattern
+from spas.DMD_module_functions import init_DMD, disconnect_DMD, change_patterns, setup_DMD, play_one_pattern
 from spas.spectro_ShamrockAndor_module_pylablib_pack import init_spectrograph, disconnect_spectrograph, setup_spectrograph
 from spas.cam_Andor_module_pylablib_pack import init_cam_spat, init_cam_spec, disconnect_cam, setup_cam, snapshot_cam, display_cam
 from spas.PI_module_functions import init_PI, disconnect_stage, read_position, move_to_middle, stage_adjustment, stage_parameters

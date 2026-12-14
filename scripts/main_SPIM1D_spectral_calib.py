@@ -61,7 +61,7 @@ import time
 from scipy import signal
 from matplotlib import pyplot as plt
 
-from spas.DMD_module import init_DMD, disconnect_DMD, play_one_pattern
+from spas.DMD_module import VialuxDMD
 from spas.spectro_Shamrock_module import Shamrock, Spectrograph_Parameters
 from spas.cam_Andor_module import AndorCam, cam_Parameters
 from spas.PI_module import PIStage
@@ -76,7 +76,8 @@ from spas.spectral_calib_SPIM1D import define_wavelengths_matrix, spectral_resol
 #%% Initialize hardware
 spectrograph = Shamrock()
 spectrograph.init(model = 'andor_shamrock', SN = 'SR-2070')   # Shamrock 500i (focal length 500 mm)
-DMD, DMD_initial_memory = init_DMD(dmd_lib_version = '4.3')   # the DMD triggers the cameras (and makes the light sheet)
+dmd = VialuxDMD()
+dmd.init(model = 'V-7000', SN = '13455', lib_version = '4.3')   # the DMD triggers the cameras (and makes the light sheet)
 cam_spat = AndorCam()
 cam_spat.init(model = 'ZYLA-4.2P-USB3-S', SN = 'VSC-10323', arm = 'spatial')   # alignment of the fiber or of the light sheet
 cam_spec = AndorCam()
@@ -141,11 +142,11 @@ def snap_spec(expos_time):
     expos_time = min(max(expos_time, cam_spec.get("min_ExposureTime")), cam_spec.get("max_ExposureTime"))
     cam_spec.set("ExposureTime", expos_time)
     params = cam_Parameters(cam = cam_spec)
-    play_one_pattern(DMD, DMD_initial_memory, cam_Par = params, **pattern)
+    dmd.play_one_pattern(cam_Par = params, **pattern)
     try:
         image = cam_spec.snap()
     finally:
-        DMD.Halt()
+        dmd.halt()
     # hot pixels removed with a median along the height of the slit only (3 rows x 1 column) :
     # a 3x3 median would distort the profile of the lines, used to measure the resolution
     return signal.medfilt2d(image, kernel_size = (3, 1)), cam_spec.get("ExposureTime")
@@ -198,12 +199,12 @@ def display_cam(cam, cam_params, laser = None, rot90 = None):
     # on the spatial camera, thinnest and brightest lines on the spectral camera
     stage.stage_adjustment(obj_stage = obj_stage, cam = cam, x = x_stage, y = y_stage)
     time.sleep(1)
-    play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_params, **pattern)
+    dmd.play_one_pattern(cam_Par = cam_params, **pattern)
     if cam is cam_spat:
         cam_spat.display(display_max = True, display_profile = True)
     else:
         cam_spec.display(display_max = False, display_integral = True, x_offset = x_offset, rot90 = rot90)
-    DMD.Halt()
+    dmd.halt()
     shutter.close()
     mirror.set_position('spectral', verbose = True)
     print('stage : ' + str(stage.read_position()) + ', collection objective : ' + str(obj_stage.read_position()))
@@ -354,7 +355,7 @@ transfer_data_spectral_calib(result, spectrograph_params_laser, cam_spec_params_
 #%% Disconnect
 combi.all_off()
 spectrograph.disconnect(goto_zero = False)
-disconnect_DMD(DMD)
+dmd.disconnect()
 cam_spat.disconnect()
 cam_spec.disconnect()
 stage.disconnect(go_home = True)

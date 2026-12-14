@@ -32,7 +32,7 @@ import numpy as np
 import time
 from matplotlib import pyplot as plt
 
-from spas.DMD_module import init_DMD, disconnect_DMD, play_one_pattern
+from spas.DMD_module import VialuxDMD
 from spas.cam_Andor_module import AndorCam
 from spas.PI_module import PIStage
 from spas.shutter_TSC001_module import ThorlabsShutter
@@ -41,7 +41,8 @@ from spas.stage_collect_obj_module import CollectObjStage, ObjFollowNz, save_Nz_
 from spas.combiner_module import Combiner
 from spas.acquisition_SPIM1D import func_path, scan_focus_Nz
 #%% Initialize hardware (no spectrograph nor spectral camera : spatial camera only)
-DMD, DMD_initial_memory = init_DMD(dmd_lib_version = '4.3')
+dmd = VialuxDMD()
+dmd.init(model = 'V-7000', SN = '13455', lib_version = '4.3')
 cam_spat = AndorCam()
 cam_spat.init(model = 'ZYLA-4.2P-USB3-S', SN = 'VSC-10323', arm = 'spatial')
 stage = PIStage()
@@ -90,11 +91,11 @@ shutter.open()
 stage.stage_adjustment(obj_stage = obj_stage, cam = cam_spat, x = x_win + combi.control_window_size()[0], y = y_win + combi.control_window_size()[1] + 20,
                        align = 'right')   # below the control of the lasers, on the right
 time.sleep(1)
-play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, pattern_to_display = 'gray_' + str(settings['focus_pattern']),
-                 pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
-                 offset_vert = 0, offset_horz = 0)
+dmd.play_one_pattern(cam_Par = cam_spat_params, pattern_to_display = 'gray_' + str(settings['focus_pattern']),
+                     pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
+                     offset_vert = 0, offset_horz = 0)
 cam_spat.display(display_max = True, display_profile = True)
-DMD.Halt()
+dmd.halt()
 shutter.close()
 combi_params = combi.get_params(verbose = True)
 #%% Scan of the cuvette along Nz, from one edge to the other in one direction : autofocus of the collection objective at each position
@@ -114,7 +115,7 @@ data_name         = ('obj_' + object_name + '_source_laser-' + str(exc_lambda) +
 all_path = func_path(data_folder, data_name, ask_overwrite = True)
 combi_params = combi.get_params(verbose = True)    # read again : the lasers can be changed in the control window
 if not all_path.aborted:
-    results = scan_focus_Nz(DMD, DMD_initial_memory, cam_spat, cam_spat_params, stage, obj_stage, shutter, mirror, Nz, all_path,
+    results = scan_focus_Nz(dmd, cam_spat, cam_spat_params, stage, obj_stage, shutter, mirror, Nz, all_path,
                             axis              = '2',
                             mode              = 'linear',   # Nz_min -> Nz_max in one direction ('center_out' : from the start, one side then the other)
                             backlash_mm       = 0.1,     # (mm) Nz_min reached from below
@@ -202,9 +203,9 @@ if not all_path.aborted:
 Nz_check = [Nz_start - 3, Nz_start + 3, Nz_start]   # (mm) inside the cuvette
 obj_follow = ObjFollowNz(obj_stage, Nz_ref = float(stage.read_position()[list(stage.axes).index('2')]))
 mirror.set_position('spatial', verbose = True)
-play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, pattern_to_display = 'gray_' + str(settings['focus_pattern']),
-                 pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
-                 offset_vert = 0, offset_horz = 0)
+dmd.play_one_pattern(cam_Par = cam_spat_params, pattern_to_display = 'gray_' + str(settings['focus_pattern']),
+                     pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
+                     offset_vert = 0, offset_horz = 0)
 shutter.open()
 time.sleep(5)
 for z in Nz_check:
@@ -217,9 +218,9 @@ for z in Nz_check:
           f'sharpness {sharp_pred:.4g} -> {sharpness(cam_spat.snap()):.4g}')
 obj_follow.back()
 shutter.close()
-DMD.Halt()
+dmd.halt()
 #%% Disconnect
-disconnect_DMD(DMD)
+dmd.disconnect()
 cam_spat.disconnect()
 stage.disconnect(go_home = True)
 shutter.disconnect()

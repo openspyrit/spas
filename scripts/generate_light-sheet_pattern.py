@@ -19,7 +19,7 @@ Geometry (same as the existing Walsh_4x* and Walsh_16x* patterns) :
 Outputs :
     <patterns_root>/<scan_mode>_<t>x<Np>/<scan_mode>_<t>x<Np>_<k>.png
     <stats_root>/pattern_order_<scan_mode>_<t>x<Np>.npz   (pattern_order = 0..Np-1, pos_neg = False)
-These names are the ones read by DMD_module.setup_DMD / play_one_pattern.
+These names are the ones read by DMD_module.VialuxDMD.setup / play_one_pattern.
 
 With t = 1 the sheet is one single line : 'Walsh' and 'Walsh_sparse' give the same patterns.
 """

@@ -29,7 +29,7 @@ import time
 from matplotlib import pyplot as plt
 from scipy.ndimage import gaussian_filter
 
-from spas.DMD_module import init_DMD, disconnect_DMD, play_one_pattern
+from spas.DMD_module import VialuxDMD
 from spas.cam_Andor_module import AndorCam
 from spas.PI_module import PIStage
 from spas.shutter_TSC001_module import ThorlabsShutter
@@ -38,7 +38,8 @@ from spas.stage_collect_obj_module import CollectObjStage, sharpness
 from spas.combiner_module import Combiner
 from spas.acquisition_SPIM1D import func_path, scan_offsets, walsh_pair
 #%% Initialize hardware (no spectrograph nor spectral camera : spatial camera only)
-DMD, DMD_initial_memory = init_DMD(dmd_lib_version = '4.3')
+dmd = VialuxDMD()
+dmd.init(model = 'V-7000', SN = '13455', lib_version = '4.3')
 cam_spat = AndorCam()
 cam_spat.init(model = 'ZYLA-4.2P-USB3-S', SN = 'VSC-10323', arm = 'spatial')
 stage = PIStage()
@@ -78,11 +79,11 @@ shutter.open()
 stage.stage_adjustment(obj_stage = obj_stage, cam = cam_spat, x = x_win + combi.control_window_size()[0], y = y_win + combi.control_window_size()[1] + 20,
                        align = 'right')   # below the control of the lasers, on the right
 time.sleep(1)
-play_one_pattern(DMD, DMD_initial_memory, cam_Par = cam_spat_params, pattern_to_display = 'gray_127',
-                 pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
-                 offset_vert = 0, offset_horz = 0)
+dmd.play_one_pattern(cam_Par = cam_spat_params, pattern_to_display = 'gray_127',
+                     pattern_dim = '1D', scan_mode = 'Walsh_sparse', Np = 128, pattern_thickness = 16,
+                     offset_vert = 0, offset_horz = 0)
 cam_spat.display(display_max = True, display_profile = True)
-DMD.Halt()
+dmd.halt()
 shutter.close()
 combi_params = combi.get_params(verbose = True)
 #%% Offset scan : autofocus, patterns and z-stack for each offset of the light sheet on the DMD
@@ -103,7 +104,7 @@ data_name         = ('obj_' + object_name + '_source_laser-' + str(exc_lambda) +
 all_path = func_path(data_folder, data_name, ask_overwrite = True)
 combi_params = combi.get_params(verbose = True)    # read again : the lasers can be changed in the control window
 if not all_path.aborted:
-    results = scan_offsets(DMD, DMD_initial_memory, cam_spat, cam_spat_params, obj_stage, shutter, mirror, offsets, all_path,
+    results = scan_offsets(dmd, cam_spat, cam_spat_params, obj_stage, shutter, mirror, offsets, all_path,
                            axis              = offset_axis,
                            patterns          = patterns,
                            focus_pattern     = 127,     # finest Walsh function (negative) : autofocus and z-stack
@@ -217,7 +218,7 @@ def analyse_scan_offsets(folder, n_bands = 16, threshold = 0.5, px_um = 1.46, sh
 if not all_path.aborted:
     analysis, centers_um = analyse_scan_offsets(all_path.subfolder_path)
 #%% Disconnect
-disconnect_DMD(DMD)
+dmd.disconnect()
 cam_spat.disconnect()
 stage.disconnect(go_home = True)
 shutter.disconnect()

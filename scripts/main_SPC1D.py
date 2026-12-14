@@ -13,7 +13,7 @@ import time
 import math
 import os
 os.chdir('E:\\openspyrit\\spas\\scripts')
-from spas.DMD_module import init_DMD, disconnect_DMD, change_patterns, setup_DMD, play_one_pattern
+from spas.DMD_module_functions import init_DMD, disconnect_DMD, change_patterns, setup_DMD, play_one_pattern
 from spas.spectro_SP_module import init_spectrograph, disconnect_spectrograph, setup_spectrograph
 from spas.cam_Ximea_module import init_cam_spat, init_cam_spec, disconnect_cam, setup_cam, snapshot_cam, display_cam
 from spas.acquisition_SPC1D import AcquisitionParameters, func_path, acquire, define_wavelengths_matrix, plot_spectrum
