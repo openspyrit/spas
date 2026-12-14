@@ -1,4 +1,4 @@
-♠#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
 Created on Tue Mar  4 09:08:24 2025
